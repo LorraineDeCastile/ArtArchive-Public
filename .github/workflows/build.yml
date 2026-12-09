@@ -1,0 +1,54 @@
+name: Public Windows test build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Install hash-locked dependencies
+        run: python -m maintenance.cloud_build "$env:RUNNER_TEMP"
+      - name: Test and build the standalone Windows client
+        shell: pwsh
+        run: |
+          $root = "$env:RUNNER_TEMP/.artarchive-env"
+          $desktop = "$root/desktop/Scripts/python.exe"
+          & "$root/backend/Scripts/python.exe" -m pytest -q tests
+          if ($LASTEXITCODE -ne 0) { throw 'API regression tests failed.' }
+          node --check app/static/app.js
+          if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed.' }
+          $env:PGLITE_MODULE_PATH = "$root/postgres/package/dist/index.js"
+          npm --prefix tests test
+          if ($LASTEXITCODE -ne 0) { throw 'Database tests failed.' }
+          & $desktop -m unittest desktop.v03_acceptance desktop.artist_acceptance desktop.google_import_acceptance desktop.library_acceptance desktop.contribution_acceptance
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop regression tests failed.' }
+          $build = "$env:RUNNER_TEMP/artarchive-public"
+          ./desktop/build.ps1 -Python $desktop -Build $build
+          $report = "$build/ui.json"
+          $p = Start-Process -FilePath "$build/ArtArchive-Public.exe" -ArgumentList @('--smoke-test', ('"' + $report + '"')) -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report)) { throw 'Native window test failed.' }
+          $checks = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
+          if (-not ($checks.native_window -and $checks.offline_snapshot -and $checks.panes -eq 3 -and $checks.browse_modes -eq 5)) { throw 'Native window report is incomplete.' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArtArchive-Public-Windows-x64-test
+          path: |
+            ${{ runner.temp }}/artarchive-public/ArtArchive-Public.exe
+            ${{ runner.temp }}/artarchive-public/ui.json
+          if-no-files-found: error
+          retention-days: 14
