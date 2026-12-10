@@ -292,19 +292,95 @@ class LightweightMode(unittest.TestCase):
         desk=SimpleNamespace(check_job=None,stop_checks=Event(),app=SimpleNamespace(store=store,snapshot={'owner':'o'}),check_note='')
         LibraryDesk.start_checks(desk)
         self.assertIsNone(desk.check_job);self.assertIn('轻量模式',desk.check_note)
-        # Thumbnails: a large file is not fetched for its thumbnail, a small one still is.
-        big=SimpleNamespace(fingerprint='big',ext='.psd',stamp=1,size=LIGHT_FILE+1)
-        desk=SimpleNamespace(cache={},failed={},jobs={},app=SimpleNamespace(store=store),root_path=None,profile_id='p')
-        self.assertIsNone(LibraryDesk.get_preview(desk,big))
-        self.assertEqual((desk.jobs,desk.failed),({},{'big':'轻量模式：大型文件不自动读取'}))
-        row=SimpleNamespace(folder=False,ext='.psd',rel='a.psd',size=LIGHT_FILE+1,stamp=1)
+        # Lightweight mode does not hold pictures back: a PNG is what she came to see. A large video is left alone.
+        from desktop.file_browser import FileBrowser
         files=SimpleNamespace(app=SimpleNamespace(store=store),cache={},jobs={},root=Path('.'))
-        self.assertIsNone(FileBrowser.thumbnail(files,row));self.assertEqual(files.jobs,{})
-        store.light=False
-        desk.failed.clear();started=[]
+        video=SimpleNamespace(folder=False,ext='.mp4',rel='a.mp4',size=LIGHT_FILE+1,stamp=1)
+        picture=SimpleNamespace(folder=False,ext='.png',rel='a.png',size=LIGHT_FILE+1,stamp=1)
+        from unittest.mock import patch
+        import desktop.file_browser as browser
+        with patch.object(browser.WORKERS,'submit',return_value='job'):
+            self.assertIsNone(FileBrowser.thumbnail(files,video));self.assertEqual(files.jobs,{})
+            FileBrowser.thumbnail(files,picture);self.assertEqual(list(files.jobs),[('a.png',LIGHT_FILE+1,1)])
+            store.light=False
+            FileBrowser.thumbnail(files,video);self.assertEqual(len(files.jobs),2)
+
+
+class PictureAndSource(unittest.TestCase):
+    """A PNG is the work as shown; a PSD is the working file. On every computer the PNG is what gets read and
+    drawn, and a PSD is shown as a file until the owner opens it herself."""
+    def art(self,name,kind='待确认',role='林冲',**more):
+        return library.Asset(name,name,'水浒',role,kind=kind,path='角色/'+name,stamp=1,size=more.pop('size',9),**more)
+
+    def desk(self,assets,light=False):
+        from collections import OrderedDict,defaultdict
+        from desktop.library_desk import LibraryDesk
+        by_role=defaultdict(list)
+        for a in assets:by_role[a.project,a.role].append(a)
+        desk=SimpleNamespace(cache=OrderedDict(),failed={},jobs={},assets=assets,by_role=by_role,stand_ins={},profile_id='p',
+                             root_path=Path('root'),app=SimpleNamespace(cloud=None,store=SimpleNamespace(
+                                 light=light,get=lambda key,default=None:None,skips=lambda size:light)))
+        desk.stand_in=lambda a:LibraryDesk.stand_in(desk,a)
+        return desk
+
+    def test_a_work_is_shown_by_its_png(self):
+        psd=self.art('006 林冲.psd','源文件');png=self.art('006 林冲.png')
+        draft=self.art('林冲-草稿.png');alone=self.art('林冲 另一版.psd','源文件')
+        self.assertIs(library.display(psd,[psd,png,draft,alone]),png,'the PNG with the same name stands for the PSD')
+        self.assertIs(library.display(png,[psd,png]),png)
+        self.assertIsNone(library.display(alone,[psd,png,draft,alone]),'no PNG of its own: shown as a file')
+        exported=self.art('导出.png',generated_src='角色/林冲 另一版.psd')
+        self.assertIs(library.display(alone,[psd,png,alone,exported]),exported,'the PNG exported from it also counts')
+        # The gallery shows one tile for the work, and it is the PNG even when the PNG is the one with a remark.
+        png.problem='自动导出来源或内容凭据需要复查'
+        self.assertEqual(library.role_covers([psd,png]),[png])
+        self.assertEqual(library.role_covers([alone]),[alone],'a role that has only a PSD still appears, as a file')
+
+    def test_no_thumbnail_ever_reads_a_psd(self):
+        from unittest.mock import patch
+        from desktop.library_desk import LibraryDesk
+        from desktop.file_browser import FileBrowser
+        import desktop.library_desk as module, desktop.file_browser as browser
+        psd=self.art('006 林冲.psd','源文件',size=2*1024**3);png=self.art('006 林冲.png',size=90*1024**2)
+        alone=self.art('林冲 另一版.psb','源文件')
+        small=Image.new('RGB',(4,6))
+        for light in (False,True):
+            desk=self.desk([psd,png,alone],light)
+            read=[]
+            def preview(asset,root,cloud,edge=None):
+                read.append(asset.name);return small,(40,60)
+            with patch.object(module.POOL,'submit',side_effect=lambda work:work() and 'job'),patch.object(module.library,'preview',side_effect=preview):
+                self.assertIsNone(LibraryDesk.get_preview(desk,psd))
+                self.assertIsNone(LibraryDesk.get_preview(desk,alone))
+                self.assertIsNone(LibraryDesk.get_preview(desk,png))
+            self.assertEqual(read,['006 林冲.png'],'the PNG is read once, for itself and for its PSD; a large one too')
+            self.assertEqual(list(desk.jobs),[png.fingerprint])
+            files=SimpleNamespace(app=desk.app,cache={},jobs={},root=Path('.'))
+            with patch.object(browser.WORKERS,'submit',return_value='job'):
+                for name in ('a.psd','a.psb'):
+                    row=SimpleNamespace(folder=False,ext=name[-4:],rel=name,size=5,stamp=1)
+                    self.assertIsNone(FileBrowser.thumbnail(files,row),'全部文件 draws the file icon')
+                self.assertEqual(files.jobs,{})
+                FileBrowser.thumbnail(files,SimpleNamespace(folder=False,ext='.png',rel='a.png',size=5,stamp=1))
+                self.assertEqual(len(files.jobs),1,'a PNG gets its real thumbnail')
+        from desktop import file_catalog
+        with TemporaryDirectory() as tmp:
+            (Path(tmp)/'a.psd').write_bytes(b'8BPS')
+            info=(Path(tmp)/'a.psd').stat()
+            row=SimpleNamespace(rel='a.psd',ext='.psd',size=info.st_size,stamp=info.st_mtime_ns)
+            with patch.object(file_catalog.Image,'open',side_effect=AssertionError('opened a PSD')):
+                with self.assertRaises(ValueError):file_catalog.thumbnail(Path(tmp),row)
+
+    def test_opening_a_psd_shows_its_png_and_reads_the_psd_only_without_one(self):
+        from desktop.library_desk import LibraryDesk
+        psd=self.art('006 林冲.psd','源文件');png=self.art('006 林冲.png');alone=self.art('林冲 另一版.psd','源文件')
+        desk=self.desk([psd,png,alone])
+        asked=[]
+        desk.bykey={a.key:a for a in desk.assets};desk.root_path=Path('root')
+        desk.app.run=lambda text,work,done:asked.append(work)
         from unittest.mock import patch
         import desktop.library_desk as module
-        with patch.object(module.POOL,'submit',side_effect=lambda *a,**k:started.append(a) or 'job'):
-            LibraryDesk.get_preview(desk,big)
-        self.assertEqual((len(started),list(desk.jobs)),(1,['big']),'outside lightweight mode nothing changes')
-
+        with patch.object(module.library,'preview',side_effect=lambda asset,*rest:(asset.name,None)):
+            for key in (psd.key,alone.key):
+                desk.current=key;LibraryDesk.open_current(desk)
+            self.assertEqual([work() for work in asked],['006 林冲.png','林冲 另一版.psd'])

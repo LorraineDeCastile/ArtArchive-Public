@@ -1,8 +1,109 @@
-"""Search, multi-window linking and pending-source registration for human design evidence."""
+"""The owner's part in linking sessions to roles.
+
+Everyday: confirm_dialog, a short list of art sessions whose role the background check could not tell.
+Advanced settings only: session_dialog, the full list for linking by hand.
+"""
+from io import BytesIO
 from pathlib import Path
+import re
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
-from desktop import contribution_auto,contribution_sources as sources,contributions,drive,library,theme
+from PIL import Image,ImageTk
+from desktop import contribution_auto,contribution_sources as sources,contributions,drive,history,library,theme
+
+HERE='这里只列出这台电脑上的 Codex 会话和已经关联过的会话；在其他电脑上产生的会话，由那台电脑自己关联和整理。'
+
+
+def shown_title(row):
+    """A session without a title in this computer's Codex index is named by its time, not by its file name."""
+    title=row.get('title') or row['id']
+    found=re.match(r'rollout-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})',title)
+    return f'未命名会话（{found[1]} {found[2]}:{found[3]}）' if found else title
+
+
+def shown_state(row,marks,note):
+    """What the owner can do with a session here. marks: [(role, automatic)] of its links; note: roles it names."""
+    where='' if row['paths'] else ' · 原件在其他电脑'
+    if marks:
+        named=[(role,auto) for role,auto in marks if role] or marks      # a link without a role gives way to one with
+        if not named[0][0]:return '已关联 · 还没有指定角色'+where
+        return ('已自动关联 · ' if all(auto for _,auto in named) else '已关联 · ')+'、'.join(role.split('/')[-1] for role,_ in named)+where
+    if note:return '待确认 · 提到 '+'、'.join(note)
+    return '未关联 · 本机可读取' if row['paths'] else '未关联 · 原件在其他电脑'
+
+
+def card_text(card):
+    """(heading, date and request) of one waiting session: the roles it names and what she asked, never its ID."""
+    heading='提到 '+'、'.join(card['people'])
+    said=card['summary'] or '（没有读到文字要求）'
+    return heading,(card['date']+'　' if card['date'] else '')+(said if len(said)<=70 else said[:69]+'…')
+
+
+def confirm_dialog(desk):
+    """Art sessions whose role could not be told, one card each: a picture from the session, the roles it
+    names, what she asked. One click files it under a role or says it is not to be filed."""
+    app=desk.app
+    if app.busy:return
+    root=drive.locate()
+    if not root:
+        messagebox.showinfo('待确认的创作会话','请先挂载原有 pCloud Drive。',parent=app.root);return
+    owner=app.cloud.session['owner']
+    win=tk.Toplevel(app.root);win.title('待确认的创作会话');win.geometry('780x620');win.transient(app.root);win.configure(bg=theme.p.bg)
+    note=tk.Label(win,bg=theme.p.bg,fg=theme.p.muted,anchor='w',justify='left',wraplength=740,padx=14,pady=10,
+                  text='正在读取…');note.pack(fill='x')
+    canvas=tk.Canvas(win,bg=theme.p.bg,highlightthickness=0);bar=ttk.Scrollbar(win,command=canvas.yview)
+    canvas.configure(yscrollcommand=bar.set);bar.pack(side='right',fill='y');canvas.pack(fill='both',expand=True)
+    body=tk.Frame(canvas,bg=theme.p.bg);inner=canvas.create_window(0,0,anchor='nw',window=body)
+    body.bind('<Configure>',lambda _:canvas.configure(scrollregion=canvas.bbox('all')))
+    canvas.bind('<Configure>',lambda e:canvas.itemconfigure(inner,width=e.width))
+    win.bind('<MouseWheel>',lambda e:canvas.yview_scroll(-int(e.delta/120)*2,'units'))
+    left=[0];win.photos=[]
+    def count():
+        if app.store.light:
+            note.configure(text='这台电脑是轻量模式，不整理会话；创作记录显示其他电脑整理好的结果。')
+        elif left[0]:
+            note.configure(text=f'{left[0]} 个美术会话无法判断属于哪个角色，请点一下归入的角色。其余会话已在后台自动关联和整理，不需要处理。')
+        else:
+            note.configure(text='没有需要你确认的会话。\n这台电脑上新的美术会话会在后台自动关联到角色并整理；与美术无关的会话不会出现在这里。')
+        if hasattr(desk,'show_pending'):desk.show_pending(left[0])
+    def done(frame,card,role=None):
+        if role:contributions.link(root,owner,card['session'],role,title=card['title'])
+        contribution_auto.settle(app.store,owner,card['session'],ignored=not role)
+        frame.destroy();left[0]-=1;count()
+        if role:
+            app.contributions.request()
+            app.status.set('已归入 '+role.split('/')[-1]+' · 正在后台整理')
+    def load():
+        if app.store.light:return []
+        rows=sources.discover(root,app.store.get('contribution-extra-sources-'+contributions.owner_key(owner),[]))
+        cards=contribution_auto.waiting(app.store,owner,root,history.Catalog(app.snapshot),rows)
+        for card in cards:
+            card['image']=None
+            try:
+                with Image.open(BytesIO(sources.read_picture(card['picture']))) as im:
+                    im.thumbnail((132,132));card['image']=im.convert('RGB')
+            except Exception:pass              # the picture is gone or unreadable: the card still says what was asked
+        return cards
+    def show(cards):
+        if not win.winfo_exists():return
+        left[0]=len(cards);count()
+        for card in cards:
+            frame=tk.Frame(body,bg=theme.p.panel,padx=10,pady=10);frame.pack(fill='x',padx=14,pady=5)
+            picture=tk.Label(frame,bg=theme.p.preview,fg=theme.p.muted,width=132,height=132,text='图片不在这台电脑')
+            if card['image'] is not None:
+                photo=ImageTk.PhotoImage(card['image'],master=win);win.photos.append(photo)
+                picture.configure(image=photo,text='')
+            else:picture.configure(width=16,height=7)
+            picture.pack(side='left',padx=(0,12))
+            heading,said=card_text(card)
+            tk.Label(frame,text=heading,bg=theme.p.panel,fg=theme.p.text,anchor='w',font=('Microsoft YaHei UI',12,'bold')).pack(fill='x')
+            tk.Label(frame,text=said,bg=theme.p.panel,fg=theme.p.muted,anchor='w',justify='left',wraplength=560).pack(fill='x',pady=(4,8))
+            row=tk.Frame(frame,bg=theme.p.panel);row.pack(fill='x')
+            for role in card['roles'][:5]:
+                ttk.Button(row,text='归入 '+role.split('/')[-1],command=lambda f=frame,c=card,r=role:done(f,c,r)).pack(side='left',padx=(0,6))
+            ttk.Button(row,text='不是创作会话',command=lambda f=frame,c=card:done(f,c)).pack(side='right')
+    app.run('读取待确认的会话…',load,show)
+
 
 def session_dialog(desk):
     app=desk.app
@@ -10,7 +111,7 @@ def session_dialog(desk):
     root=drive.locate()
     if not root:
         messagebox.showinfo('指定创作会话','请先挂载原有 pCloud Drive，才能跨设备保存会话关联。',parent=app.root);return
-    win=tk.Toplevel(app.root);win.title('指定人工设计贡献会话');win.geometry('900x600');win.transient(app.root)
+    win=tk.Toplevel(app.root);win.title('手动关联 Codex 会话（进阶）');win.geometry('900x660');win.transient(app.root)
     role=tk.StringVar()
     options=drive.role_dirs(root)
     selected=desk.bykey.get(desk.current)
@@ -23,9 +124,13 @@ def session_dialog(desk):
     bar=ttk.Frame(win,padding=12);bar.pack(fill='x')
     ttk.Label(bar,text='归入角色').pack(side='left')
     ttk.Combobox(bar,textvariable=role,values=options,state='readonly',width=40).pack(side='left',padx=8)
-    ttk.Label(win,text='只提到一个水浒角色的新会话会自动关联，无需在此操作。其余会话可在下方选择，或粘贴会话 ID；找不到的会话会保留关联等待来源同步。',wraplength=860).pack(anchor='w',padx=12)
+    light=app.store.light
+    ttk.Label(win,text=('这台电脑是轻量模式：不自动关联、也不整理会话，创作记录显示其他电脑整理好的结果。' if light else
+                        '平时不需要打开这里：美术会话在后台自动关联，无法判断角色的会出现在「待确认会话」里。')+HERE
+                       +'「还没有指定角色」的会话：选中它，在上方选择角色，再点「关联并自动整理」。',wraplength=860).pack(anchor='w',padx=12)
+    ttk.Label(win,text='也可以在下面粘贴会话 ID（可留空）：').pack(anchor='w',padx=12,pady=(8,0))
     ids=tk.Text(win,height=3,wrap='word',bg=theme.p.field,fg=theme.p.text,insertbackground=theme.p.text,bd=0)
-    ids.pack(fill='x',padx=12,pady=8)
+    ids.pack(fill='x',padx=12,pady=(2,8))
     filters=ttk.Frame(win);filters.pack(fill='x',padx=12)
     query=tk.StringVar();start=tk.StringVar();end=tk.StringVar()
     for label,var,width in [('搜索',query,25),('起始日期',start,12),('截止日期',end,12)]:
@@ -38,14 +143,9 @@ def session_dialog(desk):
     def fill(*_):
         for iid in tree.get_children():tree.delete(iid)
         for row in sources.search(rows,query.get(),start.get(),end.get())[:400]:
-            tree.insert('','end',iid=row['id'],values=(row['title'] or row['id'],row['date'][:10],state(row)))
+            tree.insert('','end',iid=row['id'],values=(shown_title(row),row['date'][:10] or '—',state(row)))
     joined={};notes={}
-    def state(row):
-        marks=joined.get(row['id'],[])
-        if marks:
-            return ('已自动关联 · ' if all(auto for _,auto in marks) else '已关联 · ')+'、'.join(role.split('/')[-1] or '待定角色' for role,_ in marks)
-        if row['id'] in notes:return '待确认 · 提到 '+'、'.join(notes[row['id']])
-        return '本机可读取' if row['paths'] else '等待来源设备'
+    def state(row):return shown_state(row,joined.get(row['id'],[]),notes.get(row['id']))
     def loaded(result):
         if not win.winfo_exists():return
         rows[:]=result
@@ -108,7 +208,8 @@ def session_dialog(desk):
     ttk.Button(buttons,text='选择 JSONL…',command=choose).pack(side='left')
     ttk.Button(buttons,text='按需完整备份',command=full_backup).pack(side='left',padx=8)
     ttk.Button(buttons,text='取消自动关联',command=undo).pack(side='left')
-    ttk.Checkbutton(buttons,text='这台电脑自动关联新会话',variable=automatic,command=switch).pack(side='left',padx=12)
+    ttk.Checkbutton(buttons,text='这台电脑自动关联新会话'+('（轻量模式下不运行）' if light else ''),variable=automatic,command=switch,
+                    state='disabled' if light else 'normal').pack(side='left',padx=12)
     ttk.Button(buttons,text='关联并自动整理',command=save).pack(side='right')
     # The footer is placed first so the list, not the buttons, gives way on a small screen.
     ttk.Label(win,text='图像语义采用判断尚需视觉模块。当前仅自动确认能以同画布像素证明的变化；外部 AI 传输关闭。',

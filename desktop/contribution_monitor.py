@@ -11,6 +11,7 @@ class ContributionMonitor:
         self.app=app
         self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='ArtContributions')
         self.future=None;self.stop=Event();self.docs={};self.owner=None;self.status='';self.note='';self.linked=[]
+        self.pending=0;self.found=0              # art sessions waiting for the owner to name a role (shown; last counted)
         self.taken=None                          # role -> sessions whose link was taken back, as the last check found them
         self.alarm=app.root.after(3500,self.start)
         app.root.bind('<Destroy>',self.closed,add='+')
@@ -45,9 +46,11 @@ class ContributionMonitor:
             sources=contribution_sources.discover(root,store.get('contribution-extra-sources-'+contributions.owner_key(owner),[]))
             made=[]
             if store.pref().get('auto_link')!='off':
-                # New sessions that plainly belong to one Water Margin role are linked without a dialog.
+                # Art sessions are found and linked without a dialog; only an unclear role waits for the owner.
                 try:made=contribution_auto.run(root,owner,sources,catalog,store,stop.is_set)
                 except (OSError,ValueError):pass
+            try:self.found=len(contribution_auto.waiting(store,owner,root,catalog,sources))
+            except (OSError,ValueError):pass
             links,taken=contributions.index(root,owner)
             found={r['id']:r['paths'] for r in sources}
             roles=defaultdict(dict);waiting=0
@@ -98,7 +101,9 @@ class ContributionMonitor:
                 if state:                        # a role without links is read afresh, so a link taken back is gone at once
                     roles,self.taken=state;self.docs={role:doc for role,doc in self.docs.items() if role in roles}
                 self.docs.update(docs)
-                pending=len(contribution_auto.pending(self.app.store,self.owner))
+                pending=self.pending=0 if self.app.store.light else self.found
+                desk=getattr(self.app,'desk',None)
+                if hasattr(desk,'show_pending'):desk.show_pending(pending)
                 auto=(f'自动关联 {len(made)} 个新会话（'+'、'.join(dict.fromkeys(r.split('/')[-1] for _,r in made))+'）· ' if made else '')
                 self.status=(f'轻量模式 · 显示其他电脑整理的创作记录（{len(docs)} 个角色）' if self.app.store.light else
                              auto+f'人工贡献已核对 {len(docs)} 个角色'+(f' · {pending} 个会话待确认角色' if pending else '')+(' · '+self.note if self.note else ''))

@@ -14,8 +14,6 @@ import zipfile
 from PIL import Image, ImageOps
 from desktop import drive, library
 from desktop.local import linked
-from desktop.merged_png import merged
-from desktop.psd_preview import composite
 
 INTERNAL={drive.SOFTWARE.casefold(),'09_软件开发档案'}
 PRIVATE='.artarchive-png'
@@ -205,17 +203,13 @@ def thumbnail(root,row,edge=192):
             subprocess.run([str(media_helper()),'frame',str(path),str(output)],check=True,timeout=14,
                            creationflags=subprocess.CREATE_NO_WINDOW)
             with Image.open(output) as im:return im.convert('RGB')
-    if row.ext=='.psb':
-        with path.open('rb') as fp:im,_=merged(fp)
-    else:
-        with Image.open(path) as raw:
-            if raw.width*raw.height>60_000_000:raise ValueError('图片超出预览上限')
-            if raw.format!='PSD':raw.draft('RGB',(edge,edge))
-            im=ImageOps.exif_transpose(composite(raw))
-            im.thumbnail((edge,edge),Image.Resampling.LANCZOS)
-            return im.convert('RGBA')
-    im.thumbnail((edge,edge),Image.Resampling.LANCZOS)
-    return im.convert('RGBA')
+    if row.ext in library.LAYERED:raise ValueError('源文件以文件图标显示')
+    with Image.open(path) as raw:
+        if raw.width*raw.height>60_000_000:raise ValueError('图片超出预览上限')
+        raw.draft('RGB',(edge,edge))
+        im=ImageOps.exif_transpose(raw)
+        im.thumbnail((edge,edge),Image.Resampling.LANCZOS)
+        return im.convert('RGBA')
 
 
 def photoshop():

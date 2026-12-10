@@ -11,7 +11,7 @@ from PIL import ImageTk
 from desktop import drive,file_catalog as files,theme
 from desktop.role_panel import RolePanel
 from desktop.sidebar import SidebarTree
-from desktop.file_icons import draw_symbol, draw_tile, file_palette
+from desktop.file_icons import draw_source, draw_symbol, draw_tile, file_palette
 
 WORKERS=ThreadPoolExecutor(max_workers=3,thread_name_prefix='FileCatalog')
 
@@ -234,8 +234,8 @@ class FileBrowser:
         if self.paint_event is None:self.paint_event=self.frame.after_idle(self.paint)
 
     def thumbnail(self,e):
-        if e.folder or (e.ext not in files.library.PREVIEW and e.ext not in files.VIDEOS):return None
-        if self.app.store.skips(e.size):return None        # lightweight mode: a large file keeps its icon
+        if e.folder or (e.ext not in files.library.RASTER and e.ext not in files.VIDEOS):return None    # a PSD keeps its file icon
+        if e.ext in files.VIDEOS and self.app.store.skips(e.size):return None        # lightweight mode: a large video is not fetched for one frame
         key=(e.rel,e.size,e.stamp)
         if key in self.cache:
             self.cache.move_to_end(key);return self.cache[key]
@@ -251,6 +251,8 @@ class FileBrowser:
         if im:
             tile=im.copy();tile.thumbnail((max(1,int(w)),max(1,int(h))))
             photo=ImageTk.PhotoImage(tile,master=c);refs[e.rel]=photo;c.create_image(x,y,image=photo)
+        elif e.ext in files.library.LAYERED:
+            draw_source(c,x,y-8,max(24,min(72,w*.5,h*.55)),e.ext[1:].upper()+' · '+size_label(e.size))
         else:self.glyph(c,e,x,y,min(128,w,h*128/84) if e.folder else 24)
 
     def paint(self):

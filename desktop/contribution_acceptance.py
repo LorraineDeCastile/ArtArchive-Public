@@ -175,14 +175,62 @@ class AutomaticLinks(Sessions,unittest.TestCase):
         self.assertEqual(sorted(p.read_bytes() for p in self.local.iterdir()),before)      # originals are only read
         self.assertEqual(auto.run(self.root,'owner',rows,self.catalog,self.store),[])       # nothing is linked twice
 
-    def test_text_without_pictures_waits_and_is_linked_once_pictures_arrive(self):
+    def test_text_without_pictures_is_not_asked_about_and_is_linked_once_pictures_arrive(self):
         row=self.session(SID,[message('武松的披风再往右飘一点，保留虎皮纹理')])
         self.assertEqual(auto.run(self.root,'owner',[row],self.catalog,self.store),[])
-        self.assertEqual(auto.pending(self.store,'owner'),{SID:['武松']})
+        self.assertEqual(auto.pending(self.store,'owner'),{},'no picture yet: not an art session, nothing to confirm')
         with open(row['paths'][0],'a',encoding='utf-8') as f:
             f.write(json.dumps(message('这是我手绘修改后的武松',image(change=True)),ensure_ascii=False)+'\n')
         self.assertEqual(auto.run(self.root,'owner',[row],self.catalog,self.store),[(SID,WATER+'/014 武松')])
         self.assertEqual(auto.pending(self.store,'owner'),{})
+
+    def test_only_art_sessions_with_an_unclear_role_wait_for_the_owner(self):
+        rows=[self.session(SID,[message('ArtArchive 软件的备份目录整理一下'),message('云端归档的文件夹再核对'),
+                                message('顺便看看武松',image())]),                          # mostly software and filing
+              self.session(OTHER,[message('武松和林冲放在同一张海报里，调整两人的站位',image('white')),
+                                  message('林冲的枪再长一点',image('red'))]),
+              self.session(THIRD,[message('今天天气不错，帮我写一封邮件',image())]),              # names no role
+              self.session(FOURTH,[message('蔡文姬的衣袖请按我的标注调整',image())])]
+        rows[1]['date']='2026-12-02';rows[3]['date']='2026-12-05'
+        self.assertEqual(auto.run(self.root,'owner',rows,self.catalog,self.store),[])
+        self.assertEqual(sorted(auto.pending(self.store,'owner')),sorted([OTHER,FOURTH]))
+        cards=auto.waiting(self.store,'owner',self.root,self.catalog,rows)
+        self.assertEqual([c['session'] for c in cards],[FOURTH,OTHER],'newest first')
+        first=cards[1]
+        self.assertEqual((first['people'],first['roles']),(['林冲','武松'],[WATER+'/006 林冲',WATER+'/014 武松']))
+        self.assertEqual(first['summary'],'武松和林冲放在同一张海报里，调整两人的站位','her first request about a role')
+        self.assertEqual(sources.read_picture(first['picture']),image('red'),'the newest picture of that session')
+        self.assertEqual(cards[0]['roles'],['三国志/001蔡文姬'],'another series is never filed unasked, only offered')
+        from desktop.contribution_dialog import card_text
+        heading,said=card_text(first)
+        self.assertEqual((heading,said),('提到 林冲、武松','2026-12-02　武松和林冲放在同一张海报里，调整两人的站位'))
+        self.assertNotIn(OTHER[:8],heading+said,'no session ID on the card')
+        # She says one is not to be filed, files the other: neither comes back, here or after the next check.
+        auto.settle(self.store,'owner',FOURTH,ignored=True)
+        contributions.link(self.root,'owner',OTHER,WATER+'/006 林冲');auto.settle(self.store,'owner',OTHER)
+        self.assertEqual(auto.waiting(self.store,'owner',self.root,self.catalog,rows),[])
+        with open(rows[3]['paths'][0],'a',encoding='utf-8') as f:
+            f.write(json.dumps(message('蔡文姬的发饰也改一下',image()),ensure_ascii=False)+'\n')
+        self.assertEqual(auto.run(self.root,'owner',rows,self.catalog,self.store),[])
+        self.assertEqual(auto.pending(self.store,'owner'),{})
+        self.assertEqual([d['session'] for d in contributions.links(self.root,'owner')],[OTHER])
+
+    def test_what_an_earlier_version_kept_waiting_is_judged_again(self):
+        row=self.session(SID,[message('武松的披风再往右飘一点，保留虎皮纹理')])
+        stat=Path(row['paths'][0]).stat()
+        self.store.set(auto.key('owner'),dict(notes={SID:['武松']},states={SID:dict(
+            format=1,size=stat.st_size,stamp=stat.st_mtime_ns,offset=stat.st_size,names={WATER+'/武松':1},noise=0,pictures=False)}))
+        auto.run(self.root,'owner',[row],self.catalog,self.store)
+        self.assertEqual(auto.pending(self.store,'owner'),{},'0.6.1 kept sessions without pictures waiting; they are dropped')
+
+    def test_a_role_without_a_folder_is_not_asked_about(self):
+        import shutil
+        shutil.rmtree(self.root/'04_角色创作档案'/'三国志')
+        row=self.session(SID,[message('蔡文姬的衣袖请按我的标注调整',image())])
+        auto.run(self.root,'owner',[row],self.catalog,self.store)
+        self.assertEqual(auto.waiting(self.store,'owner',self.root,self.catalog,[row]),[],'nowhere to file it yet')
+        (self.root/'04_角色创作档案'/'三国志'/'001蔡文姬').mkdir(parents=True)
+        self.assertEqual(len(auto.waiting(self.store,'owner',self.root,self.catalog,[row])),1)
 
     def test_taking_back_an_automatic_link_holds_on_every_device(self):
         row=self.session(SID,[message('武松的披风请按我的标注调整，保留虎皮纹理',image())])
@@ -354,6 +402,7 @@ class MonitorFlow(Sessions,unittest.TestCase):
             role=WATER+'/014 武松'
             self.assertIn('自动关联 1 个新会话（014 武松）',hands.text)
             self.assertIn('1 个会话待确认角色',hands.text)
+            self.assertEqual(watch.pending,1,'what the top bar shows: only what really needs her')
             self.assertEqual([r['instruction'] for r in watch.docs[role]['records']],['武松的披风请按我的标注调整，保留虎皮纹理'])
             saved=collect.saved(self.root,WATER)
             self.assertIn('武松的披风请按我的标注调整',json.dumps(saved,ensure_ascii=False))
@@ -398,5 +447,23 @@ class MonitorFlow(Sessions,unittest.TestCase):
             self.assertEqual(hands.text,'轻量模式 · 显示其他电脑整理的创作记录（1 个角色）')
             self.assertEqual(written,sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()),
                              'the lightweight computer writes nothing to the archive')
+
+class SessionWindow(unittest.TestCase):
+    """The session window says what each line is and what the owner can do with it on this computer."""
+    def test_each_line_says_where_the_original_is_and_what_is_missing(self):
+        from desktop.contribution_dialog import shown_state,shown_title
+        here=dict(id=SID,title='武松披风',paths=['x.jsonl']);away=dict(id=OTHER,title='蔡文姬',paths=[])
+        self.assertEqual(shown_state(here,[],None),'未关联 · 本机可读取')
+        self.assertEqual(shown_state(away,[],None),'未关联 · 原件在其他电脑')
+        self.assertEqual(shown_state(here,[],['武松','林冲']),'待确认 · 提到 武松、林冲')
+        self.assertEqual(shown_state(here,[(WATER+'/014 武松',True)],None),'已自动关联 · 014 武松')
+        self.assertEqual(shown_state(away,[('三国/001蔡文姬',False)],None),'已关联 · 001蔡文姬 · 原件在其他电脑')
+        # Linked long ago without a role: said plainly; once a role is chosen the empty link no longer shows.
+        self.assertEqual(shown_state(here,[('',False)],None),'已关联 · 还没有指定角色')
+        self.assertEqual(shown_state(here,[('',False),(WATER+'/014 武松',False)],None),'已关联 · 014 武松')
+        name='rollout-2026-11-17T23-35-43-01a1ea26-55f8-7dd3-afe0-68a2928c2601.jsonl'
+        self.assertEqual(shown_title(dict(id='x',title=name)),'未命名会话（2026-11-17 23:35）')
+        self.assertEqual(shown_title(dict(id='x',title='武松披风')),'武松披风')
+        self.assertEqual(shown_title(dict(id='abc',title='')),'abc')
 
 if __name__=='__main__':unittest.main()

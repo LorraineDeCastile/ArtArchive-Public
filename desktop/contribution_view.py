@@ -14,7 +14,6 @@ class ContributionView(tk.Frame):
         self.images=[];self.doc=None
         head=tk.Frame(self,bg=theme.p.panel,padx=12,pady=10);head.pack(fill='x')
         tk.Label(head,text='人工设计贡献',bg=theme.p.panel,fg=theme.p.text,font=('Microsoft YaHei UI',12,'bold')).pack(side='left')
-        ttk.Button(head,text='指定会话',command=desk.organize).pack(side='right')
         ttk.Button(head,text='检查新增记录',command=self.app.contributions.request).pack(side='right',padx=5)
         self.summary=tk.Label(self,anchor='w',bg=theme.p.bg,fg=theme.p.muted,padx=12,pady=7)
         self.summary.pack(fill='x')
@@ -100,7 +99,7 @@ class ContributionView(tk.Frame):
         for child in self.body.winfo_children():child.destroy()
         self.images=[]
         if not self.doc:
-            self.summary.configure(text='尚无可核对档案。指定会话后会自动检查，缺失来源会等待同步。')
+            self.summary.configure(text='尚无可核对档案。这台电脑上的美术会话会在后台自动关联和整理，缺失来源会等待同步。')
             return
         stale=False
         lookup={a.path:a for a in self.desk.assets if a.stamp}

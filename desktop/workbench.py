@@ -60,7 +60,7 @@ class Workbench:
         self.tag=tk.StringVar(value='全部标签');self.role='';self.day='';self.size=tk.IntVar(value=180)
         self.metrics=tk.StringVar()
         top=studio.row(self.frame)
-        studio.button(top,'选择 Codex 会话',studio.organize,True)
+        studio.button(top,'待确认会话',studio.organize,True)
         studio.button(top,'授权图片目录',self.authorize)
         studio.button(top,'读取云端证据',self.restore)
         studio.button(top,'扫描统计',self.stats)

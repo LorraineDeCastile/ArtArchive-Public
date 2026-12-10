@@ -8,12 +8,20 @@ def file_palette():
         return theme.p.bg,theme.p.panel,'#777A80','#A1A4AA'
     return theme.p.bg,theme.p.panel,'#96657D','#C793AA'
 
-def draw_tile(canvas,left,top,right,bottom,fill):
-    radius=min(7,(right-left)/5,(bottom-top)/5)
+def draw_tile(canvas,left,top,right,bottom,fill,radius=7):
+    radius=min(radius,(right-left)/5,(bottom-top)/5)
     canvas.create_rectangle(left+radius,top,right-radius,bottom,fill=fill,outline='')
     canvas.create_rectangle(left,top+radius,right,bottom-radius,fill=fill,outline='')
     for x,y in ((left,top),(right-2*radius,top),(left,bottom-2*radius),(right-2*radius,bottom-2*radius)):
         canvas.create_oval(x,y,x+2*radius,y+2*radius,fill=fill,outline='')
+
+def draw_source(canvas,x,y,size,note=''):
+    """A Photoshop working file: the dark square with a blue frame and 'Ps', never a picture of its content."""
+    half=size/2;frame=max(2,size/22)
+    draw_tile(canvas,x-half,y-half,x+half,y+half,'#31A8FF',size/5)
+    draw_tile(canvas,x-half+frame,y-half+frame,x+half-frame,y+half-frame,'#001E36',size/5-frame)
+    canvas.create_text(x,y,text='Ps',fill='#31A8FF',font=('Segoe UI',-max(8,round(size*.46)),'bold'))
+    if note:canvas.create_text(x,y+half+12,text=note,fill=theme.p.muted,font=('Microsoft YaHei UI',9))
 
 def draw_symbol(canvas,e,x,y,size):
     _,_,back,front=file_palette()

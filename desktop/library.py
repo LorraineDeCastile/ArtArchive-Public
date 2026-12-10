@@ -18,6 +18,7 @@ ROOTS=(drive.ROLES,'03_参考素材',drive.INBOX)
 RASTER={'.png','.jpg','.jpeg','.webp','.tiff','.tif','.gif','.bmp','.avif'}
 SOURCE={'.psd','.psb','.kra','.clip','.csp','.ai','.blend'}
 PREVIEW=RASTER|{'.psd','.psb'}
+LAYERED=('.psd','.psb')          # working files: shown as a file, never read to draw a thumbnail
 SCREEN=re.compile(r'截图|截屏|螢幕擷取|屏幕快照|screenshot|screen.?capture|codex-clipboard|clipboard[-_ ]',re.I)
 TEST=re.compile(r'ArtArchive[-_ ](?:upload[-_ ]check|test)|功能测试',re.I)
 STATES=('最终成品','源文件','参考素材','AI迭代','人工修改','人工标注','软件截图','创作记录','交付物件','商业授权档案','待确认')
@@ -249,7 +250,11 @@ def role_covers(assets):
     def priority(a):
         rank=cover_rank(a)
         return (rank==9,bool(a.problem),rank,bool(a.generated_src),-a.w*a.h,a.key.casefold())
-    return [min(group,key=priority) for group in groups.values()]
+    covers=[]
+    for group in groups.values():
+        cover=min(group,key=priority)
+        covers.append(display(cover,group) or cover)        # a work is shown by its PNG, not by its PSD
+    return covers
 
 
 def role_numbers(assets,catalog):
@@ -284,6 +289,13 @@ def related_files(asset,items):
         if len(finals)==len(sources)==1 and (asset is finals[0] or asset is sources[0]):
             pairs=[sources[0] if asset is finals[0] else finals[0]]
     return pairs,[a for a in siblings if a not in pairs]
+
+def display(asset,items):
+    """The picture that stands for a file on screen: the file itself, or for a PSD/PSB the PNG paired with it.
+    None for a layered source without one; it is then shown as a file and not read."""
+    if asset.ext not in LAYERED:return asset
+    return min((a for a in related_files(asset,items)[0] if a.ext=='.png'),
+               key=lambda a:(bool(a.problem),a.key.casefold()),default=None)
 
 def preview(asset,root,cloud,edge=None):
     if asset.ext not in PREVIEW:raise ValueError('源文件格式没有可用的合成预览')

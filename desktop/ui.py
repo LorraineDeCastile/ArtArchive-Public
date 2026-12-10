@@ -258,7 +258,7 @@ class Studio:
             fields[-1].bind('<Return>',lambda _:login())
             fields[0].focus_set()
             return
-        for title,fn in [('查看创作档案',lambda:self.go(PAGES[0])),('自动整理创作记录',self.organize),
+        for title,fn in [('查看创作档案',lambda:self.go(PAGES[0])),('待确认的创作会话',self.organize),
                 ('导入创作文件',self.upload),('Google Drive 导入',self.google_import),('同步云端',self.sync_art),('导出创作报告',self.art_report)]:
             tk.Button(nav,text=title,anchor='w',padx=13,pady=9,relief='flat',bg=theme.p.panel,fg=theme.p.text,command=fn).pack(fill='x',padx=8,pady=2)
         for page in ('导入与设置',):
@@ -416,6 +416,12 @@ class Studio:
         if not isinstance(self.desk,ArtistDesk):self.go(PAGES[0])
         self.desk.organize()
 
+    def manual_sessions(self):
+        """Linking by hand is an advanced setting; day to day the background check does it."""
+        if self.busy:return
+        self.go(PAGES[0])
+        if hasattr(self.desk,'manual_sessions'):self.desk.manual_sessions()
+
     def art_report(self):
         if not isinstance(self.desk,ArtistDesk):self.go(PAGES[0])
         self.desk.report()
@@ -469,6 +475,7 @@ class Studio:
         bar=self.row(self.body)
         self.button(bar,'导入文件',self.upload,True)
         self.button(bar,'Codex 只读预览',self.scan)
+        self.button(bar,'手动关联 Codex 会话…',self.manual_sessions)
         self.button(bar,'pCloud 授权',lambda:webbrowser.open(SITE+'/#settings'))
         root=drive.locate()
         self.drive_folder=tk.StringVar(value='自动分类')
@@ -504,7 +511,7 @@ class Studio:
         self.label(bar,'轻量模式已开启' if self.store.light else '轻量模式未开启',10,theme.p.accent if self.store.light else theme.p.muted).pack(side='left',padx=8)
         tk.Label(self.body,bg=theme.p.bg,fg=theme.p.muted,font=('Microsoft YaHei UI',10),anchor='w',justify='left',wraplength=820,
                  text='轻量模式下，这台电脑不会自己成批读取大型 PSD 和原件：暂停 PNG 自动导出和每日原件核对，创作记录显示其他电脑整理的结果，'
-                             '超过 48 MiB 的文件不自动生成缩略图。你主动打开的文件照常读取。每台电脑各自记住这项设置。'
+                             '作品缩略图只读取 PNG，滚动到哪里读到哪里。你主动打开的文件照常读取。每台电脑各自记住这项设置。'
                              +('这台电脑没有其他本机磁盘，程序和缓存放在系统盘（已确认）。' if os.getenv('ARTARCHIVE_SYSTEM_DISK')=='1' else '')
                  ).pack(anchor='w')
         self.label(self.body,'账户与更新',14,theme.p.accent).pack(anchor='w',pady=(18,3))

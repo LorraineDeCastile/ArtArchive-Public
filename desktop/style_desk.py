@@ -667,7 +667,7 @@ class StyleDesk:
             total = sum(doc['counts'].values())
             tail = f'；{len(skipped)} 个角色的归档位置需要先确认' if skipped else ''
             if not total and not doc['other']:
-                return '没有找到已归档的本人修改意见。请先在角色的「创作记录 → 人工设计贡献」中指定 Codex 会话' + tail
+                return '没有找到已归档的本人修改意见。美术会话会在产生它的电脑上自动关联和整理；也可以在「高级设置」里手动关联' + tail
             return f"已整理 {total + len(doc['other'])} 条本人意见 · 已确立 {doc['counts']['verified'] + doc['counts']['confirmed']} 条" + tail
         self.work(run, self.changed, '正在整理本人修改意见（只读取已归档的本人发言）…')
 

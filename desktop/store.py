@@ -47,7 +47,7 @@ def encode(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode()
 
 
-LIGHT_FILE = 48 * 1024 ** 2      # lightweight mode: nothing larger is read until the owner opens it
+LIGHT_FILE = 48 * 1024 ** 2      # lightweight mode: a video larger than this is not fetched for a thumbnail
 
 
 class Store:
@@ -94,7 +94,7 @@ class Store:
         self.light = bool(on)
 
     def skips(self, size):
-        """Lightweight mode leaves a large original alone until the owner opens it."""
+        """Lightweight mode leaves a large video or other heavy file alone until the owner opens it."""
         return self.light and size > LIGHT_FILE
 
     def set_limit(self, mib):

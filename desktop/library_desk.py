@@ -18,7 +18,8 @@ from desktop import auto_archive
 from desktop import drive, evidence, history, library, library_sync, preview_cache
 from desktop.artist import ArtistDesk
 from desktop.lightbox import Lightbox
-from desktop.file_browser import FileBrowser
+from desktop.file_browser import FileBrowser,size_label
+from desktop.file_icons import draw_source
 from desktop.role_panel import RolePanel
 from desktop.sidebar import SidebarTree
 
@@ -58,6 +59,7 @@ class LibraryDesk(ArtistDesk):
         self.sort=tk.StringVar(value='角色编号');self.kind=tk.StringVar(value='所有阶段');self.scale=tk.DoubleVar(value=150)
         self.scope=('全部作品',);self.current=None;self.pair=[];self.choice={};self.assets=[];self.logs=[]
         self.cache=OrderedDict();self.jobs={};self.failed={};self.shown=[];self.cells=[];self.paint_job=None
+        self.stand_ins={};self.by_role={}
         self.visible=[];self.display_photos={}
         self.profile_id=sha256(app.cloud.session['owner'].encode()).hexdigest()[:20]
         self.library_cache='drive-library-v4-'+self.profile_id
@@ -83,15 +85,18 @@ class LibraryDesk(ArtistDesk):
 
     def make_panels(self):
         bar=tk.Frame(self.frame,bg=theme.p.panel,padx=9,pady=5);bar.pack(fill='x')
-        actions=[('选择 Codex 会话…',self.organize),('授权引用图片目录…',self.authorize),
+        actions=[('授权引用图片目录…',self.authorize),
                 ('导入创作文件…',self.app.upload),('Google Drive PSD 导入…',self.app.google_import),
                 ('Google Drive 单角色委托…',self.app.commission_import),
                 ('刷新挂载目录',self.start_index),('同步云端索引',self.sync),('导出创作报告…',self.report),
                 ('高级设置',lambda:self.app.go('导入与设置'))]
         mb=btn(bar,'资料库 ▾',lambda:theme.popup(mb,actions))
         mb.pack(side='left')
-        btn(bar,'＋ 指定 Codex 会话',self.organize).pack(side='left',padx=4)
         btn(bar,'◈ 风格库',lambda:self.app.go('风格库')).pack(side='left',padx=4)
+        # Shown only while art sessions wait for a role; everything else about sessions happens in the background.
+        self.pending_button=btn(bar,'',self.organize);self.menu_button=mb
+        monitor=getattr(self.app,'contributions',None)
+        self.show_pending(getattr(monitor,'pending',0))
         btn(bar,'v'+VERSION+' 更新记录',self.app.show_notes).pack(side='left',padx=4)
         if self.app.is_preview:label(bar,'PREVIEW 预览版 · 合成数据',theme.p.accent,9).pack(side='left',padx=10)
         self.app.theme_picker(bar).pack(side='right',padx=3)
@@ -210,6 +215,9 @@ class LibraryDesk(ArtistDesk):
                 a.status=backup_state.PENDING
         self.logs=events_for(self.records,self.app.snapshot,self.catalog,self.assets)
         self.bykey={a.key:a for a in [*self.assets,*self.logs]}
+        self.stand_ins={};self.by_role=defaultdict(list)
+        for a in self.assets:
+            if a.role:self.by_role[a.project,a.role].append(a)
         self.pair=[k for k in self.pair if k in self.bykey]
         if self.current not in self.bykey:self.current=None
         position=self.canvas.yview()[0] if self.cells else 0
@@ -345,7 +353,10 @@ class LibraryDesk(ArtistDesk):
             self.files.frame.pack_forget();self.panes.pack(fill='both',expand=True)
             self.art_controls.pack(side='left',fill='x',expand=True)
         pool=self.assets+self.logs if mode=='时间线' else self.assets
-        if mode in ('迭代','对比'):pool=[a for a in pool if a.ext in library.PREVIEW|library.SOURCE and a.kind!='商业授权档案' and '4.商业授权档案' not in a.path.split('/')]
+        if mode in ('迭代','对比'):
+            # One tile per work: a PSD that has its PNG is reached from that PNG (关联文件) and from 全部文件.
+            pool=[a for a in pool if a.ext in library.PREVIEW|library.SOURCE and a.kind!='商业授权档案' and '4.商业授权档案' not in a.path.split('/')
+                  and (a.ext not in library.LAYERED or self.stand_in(a) is None)]
         q=self.query.get().strip().casefold()
         rows=[a for a in pool if self.in_scope(a) and (self.kind.get()=='所有阶段' or a.kind==self.kind.get())
               and (not q or q in ' '.join((a.name,a.role,a.code,a.project,a.kind,a.note)).casefold())]
@@ -382,13 +393,17 @@ class LibraryDesk(ArtistDesk):
     def queue_paint(self):
         if self.paint_job is None:self.paint_job=self.frame.after_idle(self.paint)
 
+    def stand_in(self,a):
+        """The picture drawn for a file: itself, or the PNG paired with a PSD; None for a PSD without one."""
+        if a.ext not in library.LAYERED:return a
+        if a.key not in self.stand_ins:self.stand_ins[a.key]=library.display(a,self.by_role.get((a.project,a.role),()))
+        return self.stand_ins[a.key]
+
     def get_preview(self,a):
+        """A thumbnail, read from a PNG or another flat picture. A PSD is never opened for this."""
+        a=self.stand_in(a)
+        if a is None:return None
         k=a.fingerprint
-        if k in self.cache:
-            self.cache.move_to_end(k);return self.cache[k]
-        if k in self.failed or k in self.jobs or a.ext not in library.PREVIEW:return None
-        if a.stamp and self.app.store.skips(a.size):
-            self.failed[k]='轻量模式：大型文件不自动读取';return None
         store=self.app.store;root=self.root_path
         cache_key='studio-thumb-v2-'+self.profile_id+'-'+k
         def load():
@@ -398,6 +413,9 @@ class LibraryDesk(ArtistDesk):
             im,dims=library.preview(a,root,self.app.cloud,512)
             data=BytesIO();im.save(data,format='PNG')
             return im,dims,{'dims':dims,'png':base64.b64encode(data.getvalue()).decode()}
+        if k in self.cache:
+            self.cache.move_to_end(k);return self.cache[k]
+        if k in self.failed or k in self.jobs or a.ext not in library.PREVIEW:return None
         if len(self.jobs)<12:self.jobs[k]=(a,POOL.submit(load))
         return None
 
@@ -447,16 +465,20 @@ class LibraryDesk(ArtistDesk):
                 if photo is None:photo=ImageTk.PhotoImage(im.resize(sz,Image.Resampling.BILINEAR))
                 displayed[key]=photo;self.photos.append(photo)
                 c.create_image(x+w/2,top+h/2,image=photo)
+            elif not placeholder and self.stand_in(a) is None:
+                c.create_rectangle(x,top,x+w,top+h,fill=theme.p.panel,outline='')
+                draw_source(c,x+w/2,top+h/2-8,max(24,min(96,w*.45,h*.45)),'尚未导出 PNG' if cover else '')
             else:
                 c.create_rectangle(x,top,x+w,top+h,fill=theme.p.panel,outline='')
-                msg=('暂无可用作品预览' if placeholder else '') or self.failed.get(a.fingerprint) or a.problem or ('正在读取' if a.ext in library.PREVIEW else '源文件')
+                shown=self.stand_in(a)
+                msg=('暂无可用作品预览' if placeholder else '') or self.failed.get(shown.fingerprint) or shown.problem or ('正在读取' if shown.ext in library.PREVIEW else '源文件')
                 c.create_text(x+w/2,top+h/2,text=msg,width=max(30,w-10),fill=theme.p.muted)
             if active or selected:c.create_rectangle(x+1,top+1,x+w-1,top+h-1,outline=theme.p.accent,width=2)
             title=self.role_title(a) if cover else a.name
             cap=max(5,int(w/10))
             c.create_text(x,top+h+10,anchor='w',text=title if len(title)<=cap else title[:cap-1]+'…',fill=theme.p.text,font=('Microsoft YaHei UI',10,'bold') if cover else ('Microsoft YaHei UI',9))
             if cover:continue
-            detail=f'{a.w} × {a.h}' if a.w else a.ext.lstrip('.').upper()
+            detail=a.ext[1:].upper()+' · '+size_label(a.size) if a.ext in library.LAYERED and a.size else f'{a.w} × {a.h}' if a.w else a.ext.lstrip('.').upper()
             c.create_text(x,top+h+27,anchor='w',text=detail,fill=theme.p.muted,font=('Segoe UI',9))
         self.display_photos=displayed
         if not self.shown:
@@ -511,6 +533,7 @@ class LibraryDesk(ArtistDesk):
         if a.ext not in library.PREVIEW:
             if a.records:self.show_record(a.records[0])
             return
+        a=self.stand_in(a) or a        # a PSD opens as its PNG; without one she asked for this file, so it is read now
         self.app.run('读取完整构图…',lambda:library.preview(a,self.root_path,self.app.cloud)[0],
                      lambda im:Lightbox(self.app.root,[(a.name,im)]) if self.live() else None)
 
@@ -556,6 +579,7 @@ class LibraryDesk(ArtistDesk):
         if im:
             tile=im.copy();tile.thumbnail((max(100,self.poster.winfo_width()-12),154))
             self.large=ImageTk.PhotoImage(tile);self.poster.create_image(self.poster.winfo_width()/2,80,image=self.large)
+        elif self.stand_in(a) is None:draw_source(self.poster,self.poster.winfo_width()/2,72,72,'PSD 工程源文件 · 尚未导出 PNG')
         pairs,related=library.related_files(a,self.assets)
         origin=str(self.root_path/a.path) if a.path and self.root_path else (a.path or (a.records[0].source if a.records else '未提供'))
         receipt=backup_state.latest(self.app.snapshot.get('events',[])).get(a.remote.get('id'),{})
@@ -593,7 +617,7 @@ class LibraryDesk(ArtistDesk):
             else:self.info.insert('end',title+'　暂无\n')
         sessions={r.session for r in role_records if r.session}
         if sessions:link('sessions',f'Codex 会话   {len(sessions)} 个',lambda:self.role_timeline(a))
-        else:link('sessions','Codex 会话 · 指定会话',self.organize)
+        else:self.info.insert('end','Codex 会话　后台自动整理\n')
         section('云端储存')
         self.info.insert('end',a.status+'\n')
         if folder:link('openrole','打开角色文件夹   ›',lambda:self.folder_view(folder))
@@ -694,7 +718,19 @@ class LibraryDesk(ArtistDesk):
             self.render();self.app.status.set('Supabase 索引已同步 · Drive 文件的服务器副本仍需独立核验')
         self.app.run('核对已有原件和云端索引…',worker,done)
 
+    def show_pending(self,count):
+        """The top bar asks for the owner only while sessions wait for a role."""
+        if not self.pending_button.winfo_exists():return
+        if count>0:
+            self.pending_button.configure(text=f'● 待确认会话 {count}',fg=theme.p.accent)
+            self.pending_button.pack(side='left',padx=4,after=self.menu_button)
+        else:self.pending_button.pack_forget()
+
     def organize(self):
+        from desktop.contribution_dialog import confirm_dialog
+        confirm_dialog(self)
+
+    def manual_sessions(self):
         from desktop.contribution_dialog import session_dialog
         session_dialog(self)
 

@@ -5,7 +5,7 @@ from tkinter import ttk, messagebox
 from PIL import ImageTk
 from app import backup_state
 from desktop import file_catalog, library, theme
-from desktop.file_icons import draw_symbol
+from desktop.file_icons import draw_source, draw_symbol
 
 
 class RolePanel(tk.Frame):
@@ -133,7 +133,8 @@ class RolePanel(tk.Frame):
                 if target:self.row(title,'查看文件夹',lambda path=target:desk.folder_view(path))
                 elif i==0 and records:self.row(title,f'{len(records)} 条',lambda:desk.role_timeline(a))
                 else:self.row(title,'暂无')
-            self.row('Codex 会话',f'{len(sessions)} 个' if sessions else '指定会话',desk.organize)
+            if sessions:self.row('Codex 会话',f'{len(sessions)} 个',lambda:desk.role_timeline(a))
+            else:self.row('Codex 会话','自动整理')
             short={backup_state.PENDING:'等待服务器确认',backup_state.UNKNOWN:'等待服务器确认',backup_state.MATCH:'已核对原件'}
             self.row('云端储存',short.get(cover.status,cover.status),lambda:self.toggle('expanded'))
             self.line()
@@ -149,6 +150,9 @@ class RolePanel(tk.Frame):
                 for child in w.winfo_children():bind_wheel(child)
             bind_wheel(self.body)
         im=desk.get_preview(cover) if cover.ext in library.PREVIEW else None
+        if im is None and cover.ext in library.LAYERED and self.photo_key!=(cover.fingerprint,'file'):
+            self.thumb.delete('all');draw_source(self.thumb,35,45,44)      # a work that has no PNG yet
+            self.photo_key=(cover.fingerprint,'file')
         if im is not None and self.photo_key!=(cover.fingerprint,id(im)):
             tile=im.copy();tile.thumbnail((70,91))
             self.photo=ImageTk.PhotoImage(tile,master=self.thumb)
