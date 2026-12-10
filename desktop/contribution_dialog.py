@@ -101,7 +101,7 @@ def confirm_dialog(desk):
             row=tk.Frame(frame,bg=theme.p.panel);row.pack(fill='x')
             for role in card['roles'][:5]:
                 ttk.Button(row,text='归入 '+role.split('/')[-1],command=lambda f=frame,c=card,r=role:done(f,c,r)).pack(side='left',padx=(0,6))
-            ttk.Button(row,text='不是创作会话',command=lambda f=frame,c=card:done(f,c)).pack(side='right')
+            ttk.Button(row,text='不用归档',command=lambda f=frame,c=card:done(f,c)).pack(side='right')
     app.run('读取待确认的会话…',load,show)
 
 

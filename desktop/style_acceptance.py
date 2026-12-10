@@ -36,10 +36,18 @@ class StyleStorageAcceptance(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_series_are_independent_and_discovered_from_archive(self):
-        self.assertEqual(model.series_names(self.root), ['三国', '水浒写实版'])
-        model.ensure_library(self.root, '水浒写实版'); model.ensure_library(self.root, '三国')
-        self.assertIn('# 三国 风格规范', model.current_style(self.root, '三国'))
+        (self.root / drive.ROLES / '卡牌系列/001 甲').mkdir(parents=True)
+        self.assertEqual(model.series_names(self.root), ['卡牌系列', '水浒写实版'])
+        model.ensure_library(self.root, '水浒写实版'); model.ensure_library(self.root, '卡牌系列')
+        self.assertIn('# 卡牌系列 风格规范', model.current_style(self.root, '卡牌系列'))
         with self.assertRaises(ValueError):model.library(self.root, '不存在的系列')
+        # Water Margin and Three Kingdoms are the owner's character illustration and share one library.
+        self.assertEqual(model.family(self.root, '三国'), ['水浒写实版', '三国'])
+        self.assertEqual((model.home(self.root, '三国'), model.home(self.root, '卡牌系列')), ('水浒写实版', '卡牌系列'))
+        with self.assertRaises(ValueError):model.library(self.root, '三国')
+        (self.root / drive.ROLES / '三国/001 关羽/关羽 定稿.png').write_bytes(b'\x89PNG synthetic')
+        self.assertEqual(sorted(w['path'].split('/')[1] for w in model.suggested_exemplars(self.root, '水浒写实版')), ['三国', '水浒写实版'])
+        self.assertEqual(model.suggested_exemplars(self.root, '卡牌系列'), [])
 
     def test_template_has_unified_language_and_variable_parts(self):
         text = model.template('水浒写实版').decode()
@@ -396,7 +404,7 @@ class RealArchiveInPreview(unittest.TestCase):
         self.assertEqual(skipped, [])
         self.assertGreater(doc['counts']['verified'], 5)
         works = model.suggested_exemplars(self.real, series)
-        self.assertEqual(len(works), 3)
+        self.assertEqual(len(works), 4, 'three Water Margin roles and the Three Kingdoms role that shares the library')
         self.assertTrue(all('定稿' in w['path'] and w['suggested'] for w in works), 'finals are preferred over sketches')
         model.set_exemplars(self.real, series, [works[0]['path']])
         bible.decide(self.real, series, 'depth.mist', scope='role')

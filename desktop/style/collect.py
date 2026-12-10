@@ -18,8 +18,9 @@ def entries(root, owner, series):
     verified = set()
     skipped = []
     taken = contributions.index(root, owner)[1] if owner else {}     # an automatic link that was taken back counts no more
+    members = model.family(root, series)             # series that share this library
     for role in drive.role_dirs(root):
-        if role.split('/', 1)[0] != series:
+        if role.split('/', 1)[0] not in members:
             continue
         try:
             doc = contributions.latest(root, role, owner, taken.get(role, ())) if owner else latest_any(root, role)

@@ -112,6 +112,8 @@ class StyleDesk:
         self.picker = ttk.Combobox(bar, textvariable=self.series, width=16, state='readonly', style='Studio.TCombobox')
         self.picker.pack(side='left')
         self.picker.bind('<<ComboboxSelected>>', lambda _: self.open_series())
+        self.shared = label(bar, '', theme.p.muted, 9)
+        self.shared.pack(side='left', padx=8)
         self.app.theme_picker(bar).pack(side='right', padx=3)
         button(bar, '打开风格库文件夹', self.open_folder).pack(side='right', padx=4)
         button(bar, 'Skill 管理', self.open_skills).pack(side='right', padx=4)
@@ -291,7 +293,7 @@ class StyleDesk:
         doc = collect.saved(self.archive, series)
         chosen = model.exemplars(self.archive, series)
         findings = analysis.current(self.archive, series)
-        layers.ingest(self.archive, model.series_names(self.archive))   # rules dictated in agent sessions
+        layers.ingest(self.archive, model.all_series(self.archive))     # rules dictated in agent sessions
         brief.sync(self.archive, series)      # what the agent skills read; rewritten only when the library changed
         newest = next(iter(analysis.packs(self.archive, series)), None)
         state = dict(pack=None, running=self.analysis_state['running'], comments=0, works=0, pairs=0,
@@ -313,6 +315,8 @@ class StyleDesk:
 
     def open_series(self):
         series = self.series.get()
+        others = model.family(self.archive, series)[1:]
+        self.shared.configure(text='与 ' + '、'.join(others) + ' 共用' if others else '')
         self.work(lambda: self.read(series), self.loaded, '正在读取 ' + series + ' 风格库…')
 
     def loaded(self, value):

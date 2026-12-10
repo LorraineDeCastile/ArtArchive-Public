@@ -4,7 +4,7 @@ from threading import Event
 from collections import defaultdict
 from pathlib import Path
 from desktop import drive,history,library,contributions,contribution_sources,contribution_auto
-from desktop.style import collect
+from desktop.style import collect,model
 
 class ContributionMonitor:
     def __init__(self,app):
@@ -75,10 +75,12 @@ class ContributionMonitor:
                 except (OSError,ValueError,KeyError,InterruptedError) as error:failures.append(str(error))
             # The style library follows the archive by itself once a role's record has changed. A series whose
             # last link was taken back is tidied once more, so nothing of that session stays in it.
-            series={role.split('/')[0]:[] for role in roles}        # every series that still has linked sessions
-            for role,doc in docs.items():series[role.split('/')[0]].append(role+'|'+doc['input_signature'])
+            # Series that share a style library (Water Margin and Three Kingdoms) are tidied as that one library.
+            place=lambda name:model.home(root,name)
+            series={place(role.split('/')[0]):[] for role in roles}        # every library that still has linked sessions
+            for role,doc in docs.items():series[place(role.split('/')[0])].append(role+'|'+doc['input_signature'])
             known='contribution-style-'+contributions.owner_key(owner);later=set(series)
-            for name in sorted({*series,*store.get(known,[])}):
+            for name in sorted({*series,*map(place,store.get(known,[]))}):
                 mark=known+'-'+name;marks=sorted(series.get(name,[]))
                 if stop.is_set() or app.cloud.session.get('owner')!=owner:later.add(name);continue
                 if name in series and not marks:continue          # its roles could not be checked this time
@@ -104,7 +106,7 @@ class ContributionMonitor:
                 pending=self.pending=0 if self.app.store.light else self.found
                 desk=getattr(self.app,'desk',None)
                 if hasattr(desk,'show_pending'):desk.show_pending(pending)
-                auto=(f'自动关联 {len(made)} 个新会话（'+'、'.join(dict.fromkeys(r.split('/')[-1] for _,r in made))+'）· ' if made else '')
+                auto=(f'会话自动归入 {len(made)} 个角色（'+'、'.join(dict.fromkeys(r.split('/')[-1] for _,r in made))+'）· ' if made else '')
                 self.status=(f'轻量模式 · 显示其他电脑整理的创作记录（{len(docs)} 个角色）' if self.app.store.light else
                              auto+f'人工贡献已核对 {len(docs)} 个角色'+(f' · {pending} 个会话待确认角色' if pending else '')+(' · '+self.note if self.note else ''))
                 if docs or made:self.app.status.set(self.status)

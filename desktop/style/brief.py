@@ -63,8 +63,7 @@ def build(root, series, now=None):
     return dict(
         discipline=dict(key=meta['discipline'], title=kind['title'], asset_types=kind['asset_types']),
         ownership=meta['ownership'], confidential=meta['ownership'] == 'company',
-        layers=[{k: r[k] for k in ('id', 'layer', 'discipline', 'item', 'asset_type', 'text', 'avoid', 'source')}
-                for r in layers.resolve(tiers, series)],
+        layers=dictated(tiers, series),
         schema=SCHEMA, series=series, generated_at=(now or datetime.now(timezone.utc)).isoformat(timespec='seconds'),
         basis=basis(root, series), source=book['source'], summary=book['summary'],
         role_types=(findings or {}).get('role_types', []),
@@ -96,6 +95,12 @@ def sync(root, series):
     storage.replace_current(root, [*base, NAME], data,
                             lambda blob: [*base, 'versions', 'brief', storage.digest(blob) + '.json'])
     return doc, True
+
+
+def dictated(tiers, series):
+    """The rules the owner dictated that apply to a series, upper layers first, as a brief lists them."""
+    return [{k: r[k] for k in ('id', 'layer', 'discipline', 'item', 'asset_type', 'text', 'avoid', 'source')}
+            for r in layers.resolve(tiers, series)]
 
 
 def for_role(doc, role):

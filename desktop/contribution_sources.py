@@ -15,6 +15,36 @@ NOISE=re.compile(r'ArtArchive|软件|API|OAuth|权限审核|AGENTS.md|<send_user
 REFERENCE=re.compile(r'参考图|参考素材|网上找|网上的|素材临摹')
 GENERIC=re.compile(r'^(?:好|好的|对|可以|继续|开始|开始制作|开始修正|分析一下|再来|试试|是的)[吧呀啊。，！! ]*$')
 
+STOP='，。；！？,.;!?\n'
+MODEL_BEFORE=re.compile('(?:参考|参照|仿照|借鉴|沿用|照着|比照|对照|对比|类似|像|如同)[^'+STOP+']{0,6}$')
+MODEL_LINK=re.compile('(?:和|跟|与|同|照)[^'+STOP+']{0,2}$')
+MODEL_AFTER=re.compile('^[^'+STOP+']{0,10}(?:一样|一致|同款|同一套|相同|统一|那样|那种|差不多|为参考|作参考|做参考)')
+
+def focus(text,attached,names):
+    """Split the roles a request names into (being made, only referred to).
+
+    A role is only referred to when every mention of it sits in a comparison (参考X、像X、和X…一样/同一套), or when
+    it is named only by an attached file while the words name another role. One window often holds several
+    roles in turn, and a role borrowed from must not receive the comments meant for the one being made.
+    """
+    making=[];models=[]
+    for name in dict.fromkeys(names):
+        spots=[m.start() for m in re.finditer(re.escape(name),text)]
+        borrowed=bool(spots) and all(MODEL_BEFORE.search(text[:i]) or MODEL_LINK.search(text[:i]) and MODEL_AFTER.search(text[i+len(name):])
+                                     for i in spots)
+        (models if borrowed else making).append(name)
+    worded=[n for n in making if n in text]
+    if worded and len(worded)<len(making):
+        models+=[n for n in making if n not in worded];making=worded
+    return making,models
+
+def follow(current,making):
+    """The role being made after a request that names `making`: one name is a switch; several keep the role
+    already in hand if it is among them and otherwise leave the request with nobody; none changes nothing."""
+    if len(making)==1:return making[0]
+    if making and current not in making:return None
+    return current
+
 def identifiers(value):
     return sorted(set(v.lower() for v in ID.findall(value)))
 
@@ -70,7 +100,7 @@ def scan(path,sid,role,catalog,cached=None,stop=lambda:False):
     path=Path(path)
     if any(linked(p) for p in (path,*path.parents)):raise ValueError('会话原件包含链接')
     before=path.stat();cached=cached or {}
-    append=(cached.get('format')==2 and cached.get('offset',0)<=before.st_size and cached.get('offset',0)>0 and
+    append=(cached.get('format')==3 and cached.get('offset',0)<=before.st_size and cached.get('offset',0)>0 and
             cached.get('tail')==_tail(path,cached['offset']) and
             (before.st_size>cached.get('size',0) or before.st_mtime_ns==cached.get('stamp')))
     messages=list(cached.get('messages',[])) if append else []
@@ -127,8 +157,13 @@ def scan(path,sid,role,catalog,cached=None,stop=lambda:False):
                     context=False
                     exclusions['归档与文件事务']=exclusions.get('归档与文件事务',0)+1
                     continue
-                named=[(p,n) for p,n,_ in catalog.roles.values() if n and n in text+' '+' '.join(declared)]
-                if named:context=role in named and all(n==role[1] for _,n in named)
+                attached=' '.join(declared)
+                named=[(p,n) for p,n,_ in catalog.roles.values() if n and n in text+' '+attached]
+                if named:
+                    # The window moves from role to role: this role's part starts when it alone is being made,
+                    # goes on while it is named beside others or only borrowed from, and ends at another role.
+                    now=follow(role[1] if context else None,focus(text,attached,[n for _,n in named])[0])
+                    context=now==role[1] and (context or role in named)
                 if not context:
                     exclusions['缺少本角色上下文']=exclusions.get('缺少本角色上下文',0)+1;continue
                 if not text or GENERIC.fullmatch(text):
@@ -150,7 +185,7 @@ def scan(path,sid,role,catalog,cached=None,stop=lambda:False):
             elif context and locs:
                 messages.append(dict(session=sid,speaker='result',pictures=locs,time=when,line=count))
             if len(messages)>6000:raise ValueError('所选会话的本角色记录超过 6000 条，请缩小会话范围')
-    return dict(format=2,offset=offset,line=count,context=context,tail=_tail(path,offset),messages=messages,
+    return dict(format=3,offset=offset,line=count,context=context,tail=_tail(path,offset),messages=messages,
                 excluded=exclusions,size=before.st_size,stamp=before.st_mtime_ns)
 
 def read_picture(locator):

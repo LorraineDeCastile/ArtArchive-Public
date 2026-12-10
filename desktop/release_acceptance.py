@@ -116,7 +116,7 @@ class ReleaseMode(unittest.TestCase):
         # ...and going forward again, 0.6.0 finds its own data intact.
         from desktop.style import bible, collect, layers, model
         self.assertGreater(collect.saved(self.root, preview.SERIES)['counts']['verified'], 5)
-        self.assertEqual(len(model.exemplars(self.root, preview.SERIES)), 3)
+        self.assertEqual(len(model.exemplars(self.root, preview.SERIES)), 4)       # three Water Margin roles and 蔡文姬, who shares the library
         rules = layers.read(self.root)
         self.assertIn('面部结构先于装饰', json.dumps(rules, ensure_ascii=False))
 

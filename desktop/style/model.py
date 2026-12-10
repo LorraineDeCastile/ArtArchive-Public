@@ -1,4 +1,9 @@
-"""Style library documents for one series: rules, versions, exemplars and role dossiers.
+"""Style library documents: rules, versions, exemplars and role dossiers.
+
+A library belongs to one series, except that the owner's character-illustration series (drive.CHARACTER_SERIES:
+Water Margin and Three Kingdoms) share one, kept under the first of them. family() and home() say which series
+feed a library and where a series' library is; everything else keeps taking the library's own series name.
+
 
 The library for a series lives in 10_系列风格库/<series>, where <series> is the same folder name
 used under 04_角色创作档案, so every series keeps its own independent library.
@@ -30,9 +35,26 @@ EXEMPLAR_AREAS = (drive.ROLES, '03_参考素材')
 MAX_EXEMPLARS = 200
 
 
-def series_names(root):
+def all_series(root):
     """Series are the existing folders under 04_角色创作档案; no list is hard-coded."""
     return sorted({role.split('/', 1)[0] for role in drive.role_dirs(root)})
+
+
+def family(root, series):
+    """The series whose roles feed the same style library as this one; the series the library is kept under first."""
+    names = all_series(root)
+    shared = [name for words in drive.CHARACTER_SERIES for name in names if any(word in name for word in words)]
+    return shared if series in shared else [series]
+
+
+def home(root, series):
+    """The series whose library this series uses."""
+    return family(root, series)[0]
+
+
+def series_names(root):
+    """One name per style library: every series that keeps its own."""
+    return [name for name in all_series(root) if home(root, name) == name]
 
 
 def library(root, series):
@@ -200,8 +222,9 @@ def suggested_exemplars(root, series, limit=24):
     process material, the newest first. Only folder listings are read; no file is opened, no PSD considered.
     """
     items = []
-    for role in drive.role_dirs(root):
-        if role.split('/', 1)[0] != series:
+    members = family(root, series)
+    for role in sorted(drive.role_dirs(root), key=lambda role: members.index(role.split('/', 1)[0]) if role.split('/', 1)[0] in members else 0):
+        if role.split('/', 1)[0] not in members:
             continue
         base = drive.resolve(root, [drive.ROLES, *role.split('/')], reading=True)
         ranked = []
@@ -224,7 +247,7 @@ def role_dossier(root, role):
     if role not in drive.role_dirs(root):
         raise ValueError('角色目录不存在')
     series, folder = role.split('/', 1)
-    parts = [*library(root, series), 'roles', folder + '.md']
+    parts = [*library(root, home(root, series)), 'roles', folder + '.md']
     path = storage.support_path(root, parts)
     if path.exists():
         return path

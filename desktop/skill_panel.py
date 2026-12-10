@@ -37,7 +37,8 @@ class SkillPanel(tk.Toplevel):
             for name in model.series_names(archive) if archive else []:
                 doc = brief.current(archive, name)
                 series.append((name, doc))
-            roles = [r for r in drive.role_dirs(archive) if r.split('/', 1)[0] == chosen] if archive else []
+            members = model.family(archive, chosen) if archive else []
+            roles = [r for r in drive.role_dirs(archive) if r.split('/', 1)[0] in members] if archive else []
             self.tiers = layers.read(archive) if archive else None
             return skills.overview(), series, roles
         def loaded(value):                 # the status line is released even when this window was closed meanwhile
@@ -126,6 +127,7 @@ class SkillPanel(tk.Toplevel):
         line.pack(anchor='w', pady=(10, 0))
         text(line, self.desk.series.get(), 10, bold=True).pack(side='left', padx=(0, 10))
         names = [r.split('/', 1)[1] for r in roles]
+        self.paths = {r.split('/', 1)[1]: r for r in roles}        # the library may hold roles of several series
         if names and self.role.get() not in names:
             self.role.set(names[0])
         ttk.Combobox(line, textvariable=self.role, values=names, width=22, state='readonly', style='Studio.TCombobox').pack(side='left')
@@ -153,7 +155,7 @@ class SkillPanel(tk.Toplevel):
             self.sync()
 
     def make_pack(self):
-        role = f'{self.desk.series.get()}/{self.role.get()}'
+        role = self.paths.get(self.role.get(), f'{self.desk.series.get()}/{self.role.get()}')
         archive = self.desk.archive
         def run():
             return creation.make_pack(archive, role)

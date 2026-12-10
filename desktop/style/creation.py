@@ -12,7 +12,7 @@ import json
 
 from desktop import drive, skills
 from desktop.local import linked
-from desktop.style import analysis, brief, layers, storage
+from desktop.style import analysis, brief, layers, model, storage
 from desktop.taskpack import layout
 
 SCHEMA = 'artarchive.style.creation-pack/1'
@@ -39,10 +39,12 @@ GUIDE = '''# 创作任务包：{series} · {role}
 def make_pack(root, role, settings=None, now=None):
     """Write the pack for one character and return its folder."""
     settings = (settings or layout.Settings()).checked()
-    series = role.split('/', 1)[0]
-    if not layers.may_leave_computer(root, series):
+    if not layers.may_leave_computer(root, role.split('/', 1)[0]):
         raise ValueError('这是公司项目，未经你允许不会生成带出本机的任务包')
+    series = model.home(root, role.split('/', 1)[0])        # the library this role's series uses
     doc, _ = brief.sync(root, series)
+    if series != role.split('/', 1)[0]:     # a shared library: what she dictated for this role's own series still applies to it
+        doc = {**doc, 'layers': brief.dictated(layers.read(root), role.split('/', 1)[0])}
     doc = brief.for_role(doc, role)
     pack_id = layout.new_pack_id(now)
     base = layout.pack_parts(root, role, pack_id)
@@ -85,10 +87,11 @@ def _records(root, series):
     """Session files in the library inbox and in this series' creation packs."""
     home = storage.home(root)
     places = [home.joinpath(*storage.RESULTS)]
-    packs = home / storage.PACK_ROOT / series
-    if packs.is_dir() and not linked(packs):
-        places += [p / 'output' / 'sessions' for role in packs.iterdir() if role.is_dir() and not linked(role)
-                   for p in role.iterdir() if p.is_dir() and not linked(p)]
+    for member in model.family(root, series):
+        packs = home / storage.PACK_ROOT / member
+        if packs.is_dir() and not linked(packs):
+            places += [p / 'output' / 'sessions' for role in packs.iterdir() if role.is_dir() and not linked(role)
+                       for p in role.iterdir() if p.is_dir() and not linked(p)]
     for place in places:
         if not place.is_dir() or linked(place):
             continue
@@ -100,7 +103,7 @@ def _records(root, series):
                 doc = json.loads(path.read_bytes().decode('utf-8-sig'))
             except (ValueError, UnicodeDecodeError):
                 continue
-            if isinstance(doc, dict) and doc.get('schema') == SESSION and doc.get('series') == series \
+            if isinstance(doc, dict) and doc.get('schema') == SESSION and doc.get('series') in model.family(root, series) \
                     and layout.PACK_ID.fullmatch(str(doc.get('id', ''))) and doc['id'] == folder.name:
                 yield doc
 
@@ -110,7 +113,8 @@ def sessions(root, series):
 
     Only entries marked as the owner's words are read, and nothing in the record can mark them adopted.
     """
-    roles = {role.split('/', 1)[1]: role for role in drive.role_dirs(root) if role.split('/', 1)[0] == series}
+    members = model.family(root, series)
+    roles = {role.split('/', 1)[1]: role for role in drive.role_dirs(root) if role.split('/', 1)[0] in members}
     plain = {name.lstrip('0123456789 ._-'): role for name, role in roles.items()}
     rows = []
     for doc in _records(root, series):

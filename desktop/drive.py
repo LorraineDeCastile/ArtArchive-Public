@@ -14,6 +14,9 @@ SOFTWARE = '08_软件程序'
 ROLES = '04_角色创作档案'
 INBOX = '00_待处理导入资料'
 CODEX = '02_Codex原始记录'
+# The owner's character-illustration series. Their sessions are filed by themselves and they share one style
+# library, kept under the first series found in this order.
+CHARACTER_SERIES = (('水浒', '水滸'), ('三国', '三國'))
 ALLOWED = (ROLES, INBOX, CODEX)
 
 def safe_part(name):
