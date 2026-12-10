@@ -158,6 +158,21 @@ def main():
             Path(sys.argv[2]).write_text(json.dumps({'test_error':type(exc).__name__,'detail':str(exc)}),encoding='utf-8')
             raise SystemExit(1)
         return
+    from desktop import preview
+    if preview.active():
+        # Isolated profile: own lock, settings, cache and synthetic archive; no launcher refresh, no network.
+        home=preview.base();home.mkdir(parents=True,exist_ok=True)
+        with (home/'instance.lock').open('ab+') as lock:
+            if lock.tell()==0:lock.write(b'1');lock.flush()
+            lock.seek(0)
+            try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+            except OSError:return
+            preview.archive()
+            cloud=Cloud(preview.store(Store),client=preview.Offline())
+            root=tk.Tk()
+            Studio(root,cloud,online=False)
+            root.mainloop()
+        return
     root_folder=Path(os.environ['LOCALAPPDATA'])/'ArtArchive-Public'/'Desktop'
     root_folder.mkdir(parents=True,exist_ok=True)
     with (root_folder/'instance.lock').open('ab+') as lock:

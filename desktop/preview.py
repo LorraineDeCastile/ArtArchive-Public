@@ -1,0 +1,178 @@
+"""ArtArchive Preview: an isolated profile with a synthetic archive.
+
+A preview build carries a ``preview.json`` marker next to the executable, so it cannot be switched back to
+production by an environment variable. In preview mode:
+  * drive.locate() returns only the synthetic archive built here, never the real pCloud library;
+  * the app runs offline with a fixed synthetic account, so no production database request is made;
+  * settings and cache live in their own folders, apart from the release profile.
+Everything in the synthetic archive is generated, and is safe to delete and rebuild.
+"""
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+import json
+import os
+import sys
+
+OWNER = 'preview-owner'
+EMAIL = '预览版 · 合成数据'
+SERIES = '水浒传108将'
+MARK = 'artarchive-preview.id'
+SEED = 3           # raise to rebuild the synthetic archive after its content changes
+FOLDERS = ('00_待处理导入资料', '01_ChatGPT原始记录', '02_Codex原始记录', '03_参考素材', '04_角色创作档案',
+           '05_版权证据报告', '06_商业授权档案', '07_数据库备份')
+ROLE_FOLDERS = ('1.psd', '2.创作记录', '3.交付物件', '4.商业授权档案')
+# (folder, tint, comments); each comment: (session, day, text, adopted)
+ROLES = (
+    ('006林冲', (58, 74, 104), (
+        ('a1', '11-03', '脸部不要太年轻，皮肤要有风霜感，不要磨皮。', True),
+        ('a1', '11-03', '雾气再多一点，远景的山要虚化，拉开空间层次。', True),
+        ('a2', '11-05', '盔甲的金属质感太塑料了，减少高光，增加磨损细节。', True),
+        ('a2', '11-05', '构图改成仰视镜头，更有电影感，人物不要居中。', False),
+        ('a2', '11-06', '枪尖的光效太抢眼了，视觉中心应该在脸部。', False))),
+    ('014武松', (112, 62, 52), (
+        ('b1', '11-12', '眼神要更凶狠，五官再立体一些。', True),
+        ('b1', '11-12', '背景的雾太均匀了，近景加一些飘动的雾气，远景虚化。', True),
+        ('b1', '11-13', '特效不要过度发光，火焰要自然一些，降低AI感。', False),
+        ('b2', '11-15', '剪影要更清楚，轮廓的大形要一眼能认出来。', True),
+        ('b2', '11-15', '布料的笔触保留一些，不要每个细节都刻画得一样精细。', False))),
+    ('013鲁智深', (66, 88, 70), (
+        ('c1', '11-20', '身材比例要更魁梧，头身比不要太修长。', True),
+        ('c1', '11-20', '禅杖的金属质感不要塑料感，保留笔触。', False),
+        ('c1', '11-21', '视觉中心放在脸部和上半身，背景对比度降低。', True),
+        ('c2', '11-23', '皮肤不要磨皮，保留皱纹和胡须的细节。', True),
+        ('c2', '11-23', '动态再夸张一点，重心压低，姿势要有力量。', False),
+        ('c2', '11-24', '远景和中景之间加一层雾，空间的虚实要拉开。', False))),
+)
+
+
+def active():
+    marker = Path(sys.executable).with_name('preview.json') if getattr(sys, 'frozen', False) else None
+    return bool(marker and marker.is_file()) or os.environ.get('ARTARCHIVE_PROFILE') == 'preview'
+
+
+def base():
+    """Where the preview keeps its profile, cache and synthetic archive: the launcher's non-system runtime."""
+    for name in ('ARTARCHIVE_PREVIEW_ROOT', 'ARTARCHIVE_RUNTIME_ROOT'):
+        if os.environ.get(name):
+            return Path(os.environ[name]) / ('' if name == 'ARTARCHIVE_PREVIEW_ROOT' else 'preview')
+    raise RuntimeError('预览版需要由预览启动器启动，以便把运行文件放在非系统盘')
+
+
+def archive():
+    """The synthetic archive, built on first use. Refuses any folder that looks like a real library."""
+    root = base() / 'archive' / 'ArtArchiveData' / 'ArtArchive'
+    if (root / '08_软件程序').exists() or any(root.glob('**/library.id')):
+        raise RuntimeError('预览版不能使用真实档案库')
+    mark = root / MARK
+    if not mark.is_file() or mark.read_text(encoding='ascii').strip() != str(SEED):
+        build(root)
+        mark.write_text(str(SEED), encoding='ascii')
+    return root
+
+
+def picture(path, name, tint, stage):
+    """A generated placeholder illustration: sky, three depth layers with mist, and a figure silhouette."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    w, h = 900, 1280
+    image = Image.new('RGB', (w, h), tint)
+    draw = ImageDraw.Draw(image)
+    for y in range(h):
+        k = y / h
+        draw.line([(0, y), (w, y)], fill=tuple(int(c * (1.25 - .85 * k) + 40 * (1 - k)) for c in tint))
+    seed = int(sha256(name.encode()).hexdigest(), 16)
+    for layer, (top, shade) in enumerate(((.42, .75), (.56, .55), (.70, .36))):
+        points = [(0, h)]
+        for x in range(0, w + 60, 60):
+            wave = ((seed >> (x // 60 + layer * 7)) & 15) / 15
+            points.append((x, int(h * top - 110 * wave * (1 - layer * .25))))
+        points.append((w, h))
+        draw.polygon(points, fill=tuple(int(c * shade) for c in tint))
+        mist = Image.new('RGB', (w, h), tuple(min(255, int(c * 1.5) + 60) for c in tint))
+        mask = Image.new('L', (w, h), 0)
+        ImageDraw.Draw(mask).ellipse((-200, int(h * top) - 40, w + 200, int(h * top) + 170), fill=70 - layer * 15)
+        image.paste(mist, (0, 0), mask.filter(ImageFilter.GaussianBlur(60)))
+        draw = ImageDraw.Draw(image)
+    cx = w // 2 - 60 + (seed % 120)
+    dark = tuple(int(c * .16) for c in tint)
+    line = (236, 226, 214)
+    if stage == '草图':
+        image = Image.new('RGB', (w, h), (244, 240, 234))
+        draw = ImageDraw.Draw(image)
+        dark, fill = (70, 64, 60), None
+    else:
+        fill = dark
+    draw.ellipse((cx - 70, 330, cx + 70, 480), fill=fill, outline=dark, width=5)
+    draw.polygon([(cx - 210, 1280), (cx - 150, 560), (cx - 40, 480), (cx + 40, 480), (cx + 170, 580), (cx + 240, 1280)],
+                 fill=fill, outline=dark, width=5)
+    draw.line([(cx + 190, 240), (cx + 120, 1180)], fill=dark, width=9)
+    if stage != '草图':
+        glow = Image.new('L', (w, h), 0)
+        ImageDraw.Draw(glow).ellipse((cx - 150, 260, cx + 150, 560), fill=120)
+        image.paste(Image.new('RGB', (w, h), line), (0, 0), glow.filter(ImageFilter.GaussianBlur(90)))
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((cx - 70, 330, cx + 70, 480), fill=dark)
+    font = None
+    for candidate in (Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / 'msyh.ttc',
+                      Path('/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc')):
+        try:
+            font = ImageFont.truetype(str(candidate), 34)
+            break
+        except OSError:
+            continue
+    if font:
+        draw.text((36, h - 78), f'预览样图 · {name} · {stage}', fill=line if stage != '草图' else dark, font=font)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+
+
+def build(root):
+    from desktop import contributions, drive
+    for folder in FOLDERS:
+        (root / folder).mkdir(parents=True, exist_ok=True)
+    (root / drive.ROLES / '三国志' / '001蔡文姬' / '1.psd').mkdir(parents=True, exist_ok=True)
+    picture(root / drive.ROLES / '三国志' / '001蔡文姬' / '001蔡文姬（定稿）.png', '蔡文姬', (96, 70, 110), '定稿')
+    for folder, tint, comments in ROLES:
+        role = f'{SERIES}/{folder}'
+        name = folder[3:]
+        for sub in ROLE_FOLDERS:
+            (root / drive.ROLES / role / sub).mkdir(parents=True, exist_ok=True)
+        picture(root / drive.ROLES / role / f'{folder}（草图）.png', name, tint, '草图')
+        picture(root / drive.ROLES / role / f'{folder}（定稿）.png', name, tint, '定稿')
+        records = []
+        for n, (session, day, text, adopted) in enumerate(comments, 1):
+            session_id = sha256(f'{folder}-{session}'.encode()).hexdigest()[:32]
+            session_id = f'{session_id[:8]}-{session_id[8:12]}-{session_id[12:16]}-{session_id[16:20]}-{session_id[20:]}'
+            time = f'2026-{day}T{9 + n:02d}:30:00Z'
+            records.append(dict(id=sha256(f'{role}{n}{text}'.encode()).hexdigest(), instruction=text,
+                                kind='本人设计指导', original_time=time, images={},
+                                check=dict(status='pixel-confirmed' if adopted else 'unverified'),
+                                origins=[dict(session=session_id, source_name='rollout-preview.jsonl', line=40 + n * 12, time=time)]))
+        doc = dict(schema=contributions.SCHEMA, owner=contributions.owner_key(OWNER), role=role, records=records,
+                   checked_at=datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat(), preview=True)
+        data = contributions.packed(doc)
+        contributions.immutable(root, [*contributions.archive_base(root, role, OWNER), 'versions',
+                                       sha256(data).hexdigest() + '.json'], data)
+    from desktop.style import collect, model
+    model.ensure_library(root, SERIES)
+    collect.refresh(root, OWNER, SERIES)
+    model.set_exemplars(root, SERIES, [f'{drive.ROLES}/{SERIES}/{folder}/{folder}（定稿）.png' for folder, _, _ in ROLES])
+
+
+def store(store_class):
+    """The preview profile: its own settings and cache folders, with the synthetic account signed in."""
+    home = base()
+    store = store_class(home / 'profile', cache=home / 'cache')
+    store.set('session', {'owner': OWNER, 'email': EMAIL}, credential=True)
+    if store.get('snapshot', {}).get('owner') != OWNER:
+        store.set('snapshot', {'owner': OWNER, 'projects': [{'id': 'p1', 'name': SERIES}, {'id': 'p2', 'name': '三国志'}]})
+    return store
+
+
+class Offline:
+    """HTTP stand-in for the preview: every request is refused, so nothing can reach production."""
+    def __getattr__(self, name):
+        def refuse(*args, **kwargs):
+            from desktop.cloud import CloudError
+            raise CloudError('预览版使用合成数据，不连接正式服务器')
+        return refuse

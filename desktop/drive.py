@@ -21,6 +21,9 @@ def safe_part(name):
             and name[-1] not in '. ' and not Path(name).is_reserved() and name not in ('.','..'))
 
 def locate():
+    from desktop import preview
+    if preview.active():
+        return preview.archive()  # synthetic archive only; the real library is never searched for
     if os.name!='nt':
         return None
     drives=ctypes.windll.kernel32.GetLogicalDrives()

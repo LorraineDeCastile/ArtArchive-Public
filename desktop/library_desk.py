@@ -90,6 +90,8 @@ class LibraryDesk(ArtistDesk):
         mb=btn(bar,'资料库 ▾',lambda:theme.popup(mb,actions))
         mb.pack(side='left')
         btn(bar,'＋ 指定 Codex 会话',self.organize).pack(side='left',padx=4)
+        btn(bar,'◈ 风格库',lambda:self.app.go('风格库')).pack(side='left',padx=4)
+        if self.app.preview:label(bar,'PREVIEW 预览版 · 合成数据',theme.p.accent,9).pack(side='left',padx=10)
         self.app.theme_picker(bar).pack(side='right',padx=3)
         self.search=ttk.Entry(bar,textvariable=self.query,width=21,style='Studio.TEntry')
         self.search.pack(side='right',padx=(6,3))

@@ -12,7 +12,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 import webbrowser
 import httpx
 from app.core import KINDS
-from desktop import local, update
+from desktop import local, preview, update
 from desktop.history import Batch
 from desktop.workbench import Workbench
 from desktop.artist import ArtistDesk
@@ -23,6 +23,7 @@ from desktop import evidence
 from desktop import preview_cache
 from desktop.cloud import SITE, VERSION, CloudError, network_message, require_ok
 
+STYLE_PAGE = '风格库'
 PAGES = ('创作工作台','项目','角色档案','文件索引','待确认','创作时间线','导入与设置')
 from desktop import theme
 
@@ -36,6 +37,9 @@ class Studio:
             if saved.get('owner')==cloud.session['owner']:
                 self.snapshot = saved
         self.online, self.page = online,PAGES[0]
+        self.home_page=PAGES[0]
+        self.preview=preview.active()
+        if self.preview:self.test_mount=preview.archive()  # index the synthetic archive while offline
         self.history_batch=preview_cache.load(self.store,cloud.session['owner']) if cloud.session else Batch()
         self.media_roots=()
         self.desk=None
@@ -49,7 +53,7 @@ class Studio:
         self.rows = []
         root.iconbitmap(default=str(theme.ICON))
         root.iconbitmap(str(theme.ICON))
-        root.title('ArtArchive · 私人创作档案')
+        root.title('ArtArchive Preview · 预览版（合成数据，不连接正式资料）' if self.preview else 'ArtArchive · 私人创作档案')
         root.geometry('1160x780')
         root.minsize(760,520)
         root.option_add('*Font', ('Microsoft YaHei UI',10))
@@ -78,6 +82,7 @@ class Studio:
         self.theme_name.set(name)
         theme.configure(self.root, name)
         theme.recolor(self.root, previous)
+        if getattr(self,"desk",None) and hasattr(self.desk,"restyle"):self.desk.restyle()
         if getattr(self,"desk",None) and hasattr(self.desk,"files"):
             self.desk.tree.retheme();self.desk.files.tree.retheme()
             self.desk.files.schedule_paint();self.desk.inspect()
@@ -187,6 +192,11 @@ class Studio:
         if self.cloud.session and self.page==PAGES[0]:
             self.body=tk.Frame(self.shell,bg=theme.p.bg);self.body.pack(fill='both',expand=True)
             self.desk=LibraryDesk(self)
+            return
+        if self.cloud.session and self.page==STYLE_PAGE:
+            self.body=tk.Frame(self.shell,bg=theme.p.bg);self.body.pack(fill='both',expand=True)
+            from desktop.style_desk import StyleDesk
+            self.desk=StyleDesk(self)
             return
         nav=tk.Frame(self.shell,bg=theme.p.panel,width=182)
         nav.pack(side='left',fill='y')
