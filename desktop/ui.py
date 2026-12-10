@@ -56,7 +56,7 @@ class Studio:
         self.rows = []
         root.iconbitmap(default=str(theme.ICON))
         root.iconbitmap(str(theme.ICON))
-        root.title(('ArtArchive Preview · 预览版 '+os.environ.get('ARTARCHIVE_PREVIEW_BUILD','')).strip()+'（合成数据，不连接正式资料）' if self.is_preview else 'ArtArchive · 私人创作档案')
+        root.title(('ArtArchive Preview · 预览版 '+os.environ.get('ARTARCHIVE_PREVIEW_BUILD','')).strip()+'（合成数据，不连接正式资料）' if self.is_preview else 'ArtArchive '+VERSION+' · 私人创作档案')
         root.geometry('1160x780')
         root.minsize(760,520)
         root.option_add('*Font', ('Microsoft YaHei UI',10))
@@ -178,7 +178,11 @@ class Studio:
         # What changed in each version, in a few plain lines; also remembers that this version has been seen.
         from desktop.release_notes import NOTES
         if self.store.pref().get('seen_version')!=VERSION:self.store.set_pref('seen_version',VERSION)
-        win=tk.Toplevel(self.root);win.title('ArtArchive · 更新记录');win.geometry('760x560');win.configure(bg=theme.p.bg)
+        win=tk.Toplevel(self.root);win.title('ArtArchive · 更新记录');win.configure(bg=theme.p.bg)
+        # Over the main window, not in the corner of the screen where Windows puts a new window.
+        self.root.update_idletasks()
+        left=self.root.winfo_rootx()+max(0,(self.root.winfo_width()-760)//2);top=self.root.winfo_rooty()+max(0,(self.root.winfo_height()-560)//3)
+        win.geometry(f'760x560+{left}+{top}')
         win.transient(self.root);win.bind('<Escape>',lambda _:win.destroy())
         body=tk.Frame(win,bg=theme.p.bg,padx=28,pady=22);body.pack(fill='both',expand=True)
         self.label(body,'更新记录',18).pack(anchor='w')

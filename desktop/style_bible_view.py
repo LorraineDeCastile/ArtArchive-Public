@@ -12,7 +12,7 @@ from tkinter import simpledialog, ttk
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from desktop import theme
-from desktop.style import bible, thumbs
+from desktop.style import bible, model, thumbs
 
 FONT = 'Microsoft YaHei UI'
 SCOPE = dict(bible.SCOPES)
@@ -235,7 +235,7 @@ class BibleView:
             image = tk.Label(holder, bg=theme.p.panel, fg=theme.p.muted, text='▧', font=(FONT, 26))
             image.pack(expand=True)
             self.picture(image, item['path'], 720, fit=poster, radius=12)
-            folder = item['path'].split('/')[-2] if '交付' not in item['path'].split('/')[-2] else item['path'].split('/')[-3]
+            folder = model.work_role(item['path']) or item['path'].split('/')[-2]
             text(card, role_name(folder), 13 if width > 200 else 11, bold=True).pack(anchor='w', pady=(8, 0))
             caption = item.get('note') or item['path'].split('/')[-1].rsplit('.', 1)[0]
             text(card, caption if len(caption) <= width // 9 else caption[:width // 9 - 1] + '…', 9, theme.p.muted).pack(anchor='w')

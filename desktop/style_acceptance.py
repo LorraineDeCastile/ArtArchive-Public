@@ -462,6 +462,14 @@ class StyleAnalysis(unittest.TestCase):
         text = (folder / 'AGENTS.md').read_text(encoding='utf-8')
         for word in ('applies_when', 'not_when', '未核实', 'output/analysis.json'):self.assertIn(word, text)
         self.assertEqual(self.analysis.packs(self.root, self.series)[0], folder)
+        # A picture is named after the character it belongs to, not after the subfolder it happens to lie in.
+        from desktop.style import model
+        works = json.loads((folder / 'input' / 'works.json').read_bytes())
+        roles = {role.split('/', 1)[1] for role in drive.role_dirs(self.root) if role.split('/', 1)[0] == self.series}
+        self.assertTrue(works and all(work['role'] in roles for work in works), works)
+        self.assertEqual(model.work_role('04_角色创作档案/水浒传108将/014 武松/1.源文档/定稿.png'), '014 武松')
+        self.assertEqual(model.work_role('04_角色创作档案/水浒传108将/014 武松/3.交付物件/正式/武松.png'), '014 武松')
+        self.assertEqual(model.work_role('00_待处理导入资料/某图.png'), '')
 
     def test_findings_are_checked_against_the_archive(self):
         folder = self.pack(2)

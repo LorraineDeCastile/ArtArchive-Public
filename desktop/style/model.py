@@ -184,6 +184,15 @@ def role_pictures(base):
     return found
 
 
+def work_role(path):
+    """The role folder a picture of the archive lies in, however deep below it ('' outside the role folders).
+
+    A picture usually sits in a subfolder such as 「1.源文档」; that folder's name says nothing about whose it is.
+    """
+    parts = path.split('/')
+    return parts[2] if len(parts) > 3 and parts[0] == drive.ROLES else ''
+
+
 def suggested_exemplars(root, series, limit=24):
     """Finished pictures to show before the owner has chosen exemplars: one per character, nothing is recorded.
 

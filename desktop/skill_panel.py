@@ -40,7 +40,10 @@ class SkillPanel(tk.Toplevel):
             roles = [r for r in drive.role_dirs(archive) if r.split('/', 1)[0] == chosen] if archive else []
             self.tiers = layers.read(archive) if archive else None
             return skills.overview(), series, roles
-        self.desk.work(load, lambda value: self.draw(*value, message), '正在检查 Skill 状态…')
+        def loaded(value):                 # the status line is released even when this window was closed meanwhile
+            self.desk.app.status.set(message or 'Skill 状态已检查')
+            self.draw(*value, message)
+        self.desk.work(load, loaded, '正在检查 Skill 状态…')
 
     def draw(self, rows, series, roles, message=''):
         if not self.winfo_exists():

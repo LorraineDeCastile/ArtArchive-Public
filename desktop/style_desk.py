@@ -179,8 +179,11 @@ class StyleDesk:
                             highlightbackground=theme.p.line, highlightcolor=theme.p.accent, undo=True)
         self.rule.pack(fill='x', pady=(6, 4))
         self.rule.bind('<<Modified>>', self.rule_changed)
-        label(self.rule_area, '每条规范应注明依据。从下方意见「写入当前规范」会自动带上角色、日期和会话；也可以直接在这里修改。',
-              theme.p.muted, 9, wraplength=620, justify='left').pack(anchor='w', pady=(0, 8))
+        note = label(self.rule_area, '每条规范应注明依据。从下方意见「写入当前规范」会自动带上角色、日期和会话；也可以直接在这里修改。',
+                     theme.p.muted, 9, wraplength=620, justify='left')
+        note.pack(anchor='w', pady=(0, 8))
+        # The note wraps to the column it is in; a fixed width was cut off in a narrower window.
+        self.rule_area.bind('<Configure>', lambda event: note.configure(wraplength=max(240, event.width - 32)), add='+')
 
         bar2 = tk.Frame(center, bg=theme.p.bg, padx=14)
         bar2.pack(fill='x')
@@ -525,7 +528,7 @@ class StyleDesk:
             for n, item in enumerate(self.exemplar_rows):
                 iid = f'e{n}'
                 self.rows[iid] = dict(kind='exemplar', **item)
-                self.table.insert('', 'end', iid=iid, text=item['path'].split('/')[-1], values=('', item['path'].split('/')[-2], ''))
+                self.table.insert('', 'end', iid=iid, text=item['path'].split('/')[-1], values=('', model.work_role(item['path']) or item['path'].split('/')[-2], ''))
         elif self.key == 'versions':
             self.list_title.configure(text='规范版本（每次保存都会保留，可随时查看）')
             self.subtitle.configure(text='包括您直接在 style.md 中手动修改的内容。')
@@ -540,7 +543,7 @@ class StyleDesk:
             items = self.items(self.key)
             done = sum(q['adoption'] != 'unverified' for q in items)
             self.subtitle.configure(text=f'共 {len(items)} 条本人意见 · 已确立 {done} 条 · 待确认 {len(items) - done} 条'
-                                    if items else '还没有归入这一项的意见。点击右上角「整理本人修改意见」读取已归档的修改记录。')
+                                    if items else '还没有归入这一项的意见。点击右上角「重新整理」读取已归档的修改记录。')
             mode = self.filter.get()
             keep_item = lambda q: mode in FILTERS[:2] or (q['adoption'] != 'unverified') == (mode == '已确立')
             grouped = set()

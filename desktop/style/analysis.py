@@ -167,7 +167,7 @@ def make_pack(root, series, doc, works, chapters, catalog, now=None):
             data = None
         if not data:
             continue
-        role = work['path'].split('/')[-2] if work['path'].count('/') >= 3 else ''
+        role = model.work_role(work['path'])
         name = f'images/works/w{n:02d}.jpg'
         storage.write_once(root, [*base, *name.split('/')], data)
         paths[f'w{n:02d}'] = work['path']
