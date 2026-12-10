@@ -220,6 +220,111 @@ class AutomaticLinks(Sessions,unittest.TestCase):
         doc,_=contributions.process(self.root,'owner',role,{SID:row['paths']},[],self.catalog,MemoryStore())
         self.assertEqual([r['instruction'] for r in doc['records']],['武松的披风请按我的标注调整，保留虎皮纹理'])
 
+class SeveralComputers(Sessions,unittest.TestCase):
+    """A session's original stays on the computer it was held on. Each computer reads what it holds; none
+    replaces what another one read, and none writes when nothing of its own has changed."""
+    def setUp(self):
+        super().setUp()
+        self.stores={}
+
+    def on(self,device,sessions,assets=()):
+        """One background check of the role on that computer: {session: its local paths there}."""
+        from unittest import mock
+        with mock.patch.object(contributions.platform,'node',return_value=device):
+            return contributions.process(self.root,'owner',ROLE,sessions,list(assets),self.catalog,
+                                         self.stores.setdefault(device,MemoryStore()),
+                                         refused=contributions.index(self.root,'owner')[1].get(ROLE,()))
+
+    def stored(self):
+        return sorted((self.root/'04_角色创作档案'/ROLE/'2.创作档案'/'人工设计贡献'/contributions.owner_key('owner')/'versions').glob('*.json'))
+
+    def test_a_computer_without_the_session_writes_nothing_and_still_shows_the_record(self):
+        row=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image())])
+        doc,path=self.on('office',{SID:row['paths']})
+        self.assertEqual([r['instruction'] for r in doc['records']],['蔡文姬的衣袖边缘，请调整颜色并保留结构'])
+        for _ in range(3):                                    # both switched on, checking in turns
+            seen,written=self.on('home',{SID:[]})
+            self.assertEqual((seen['records'],written),(doc['records'],None))
+            self.assertEqual(self.on('office',{SID:row['paths']})[1],path)
+        self.assertEqual(self.stored(),[path],'one version, however often the two look')
+
+    def test_the_empty_versions_an_earlier_release_left_no_longer_hide_or_restart_anything(self):
+        from unittest import mock
+        row=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image())])
+        doc,path=self.on('office',{SID:row['paths']})
+        with mock.patch.object(contributions.platform,'node',return_value='home'):          # as 0.6.0 wrote it, and later
+            empty=contributions.document('owner',ROLE,'what home computed',doc['current'],[],{},[],[SID],{},0)
+        empty['checked_at']='2999-01-01T00:00:00+00:00'                                     # its clock is ahead, too
+        data=contributions.packed(empty)
+        contributions.immutable(self.root,[*contributions.archive_base(self.root,ROLE,'owner'),'versions',
+                                           analysis.digest(data)+'.json'],data)
+        self.assertEqual(self.on('office',{SID:row['paths']})[1],path,'office does not answer it with another version')
+        self.assertEqual(len(self.stored()),2)
+        shown=contributions.latest(self.root,ROLE,'owner')
+        self.assertEqual(([r['instruction'] for r in shown['records']],shown['missing_sessions']),
+                         (['蔡文姬的衣袖边缘，请调整颜色并保留结构'],[]))
+        self.assertEqual(self.on('home',{SID:[]})[1],None)
+        self.assertEqual(len(self.stored()),2)
+
+    def test_sessions_held_on_different_computers_add_up(self):
+        from desktop.style import collect
+        first=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image())])
+        second=self.session(OTHER,[message('蔡文姬的发髻请按我的标注调整，保留发簪的走向',image('blue'))])
+        for sid in (SID,OTHER):contributions.link(self.root,'owner',sid,ROLE)
+        office,_=self.on('office',{SID:first['paths'],OTHER:[]})
+        self.assertEqual((len(office['records']),office['missing_sessions']),(1,[OTHER]))
+        home,_=self.on('home',{SID:[],OTHER:second['paths']})
+        self.assertEqual(sorted(r['instruction'] for r in home['records']),
+                         ['蔡文姬的发髻请按我的标注调整，保留发簪的走向','蔡文姬的衣袖边缘，请调整颜色并保留结构'])
+        self.assertEqual((home['missing_sessions'],home['devices'],home['statistics']['unverified']),([],['office','home'],2))
+        files=self.stored()
+        for _ in range(3):
+            self.assertEqual(self.on('office',{SID:first['paths'],OTHER:[]})[0],home)
+            self.assertEqual(self.on('home',{SID:[],OTHER:second['paths']})[0],home)
+        self.assertEqual((self.stored(),len(files)),(files,2),'each computer wrote once')
+        rows,_,_=collect.entries(self.root,'owner','三国志')
+        self.assertEqual(len(rows),2,'the style library reads both')
+        # A session both computers hold is one record, cited once per original.
+        both,_=self.on('home',{SID:first['paths'],OTHER:second['paths']})
+        self.assertEqual((len(both['records']),both['missing_sessions']),(2,[]))
+
+    def test_a_link_taken_back_is_gone_from_the_record_on_every_computer_at_once(self):
+        from desktop.style import collect
+        first=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image())])
+        second=self.session(OTHER,[message('蔡文姬的发髻请按我的标注调整，保留发簪的走向',image('blue'))])
+        contributions.link(self.root,'owner',SID,ROLE,auto=True);contributions.link(self.root,'owner',OTHER,ROLE,auto=True)
+        whole,_=self.on('office',{SID:first['paths'],OTHER:second['paths']})
+        files=self.stored()
+        # Taken back on the home computer while the office computer, which holds both sessions, is switched off.
+        contributions.dismiss(self.root,'owner',OTHER,ROLE)
+        shown,written=self.on('home',{SID:[]})
+        self.assertEqual(([r['instruction'] for r in shown['records']],written),(['蔡文姬的衣袖边缘，请调整颜色并保留结构'],None))
+        self.assertNotEqual(shown['input_signature'],whole['input_signature'],'what is on screen follows')
+        self.assertEqual(len(collect.entries(self.root,'owner','三国志')[0]),1,'and so does the style library')
+        contributions.dismiss(self.root,'owner',SID,ROLE)
+        taken=contributions.index(self.root,'owner')[1]
+        self.assertEqual(taken,{ROLE:{SID,OTHER}})
+        self.assertIsNone(contributions.latest(self.root,ROLE,'owner',taken[ROLE]),'nothing of it is left to show')
+        self.assertEqual(collect.entries(self.root,'owner','三国志')[0],[])
+        contributions.link(self.root,'owner',OTHER,ROLE)                 # her own choice counts again
+        self.assertEqual(len(collect.entries(self.root,'owner','三国志')[0]),1)
+        self.assertEqual(self.stored(),files,'none of this wrote a version')
+
+    def test_a_check_against_an_earlier_state_of_the_work_is_not_claimed_as_confirmed(self):
+        folder=self.root/'04_角色创作档案'/ROLE/'1.psd';folder.mkdir(parents=True)
+        current=folder/'001蔡文姬.png';current.write_bytes(image(change=True))
+        first=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image()),
+                                message('我改了一版衣袖边缘，请保留我画过的位置',image(change=True),'2026-11-13T09:00:00Z')])
+        second=self.session(OTHER,[message('蔡文姬的发髻请按我的标注调整，保留发簪的走向',image('blue'))])
+        assets=lambda:library.inventory(library.scan(self.root,[])[0],{},[])
+        office,_=self.on('office',{SID:first['paths'],OTHER:[]},assets())
+        self.assertEqual(office['statistics']['effective'],1)
+        current.write_bytes(image('blue'))                    # she paints on at home; the office computer is off
+        home,_=self.on('home',{SID:[],OTHER:second['paths']},assets())
+        self.assertEqual((home['statistics']['effective'],len(home['records'])),(0,3))
+        self.assertIn('等待持有会话原件的电脑重新核对',json.dumps(home['records'],ensure_ascii=False))
+        self.assertEqual(home['current']['sha256'],analysis.digest(image('blue')))
+
 class Hands:
     """Stands in for the window: the monitor only schedules itself and reports a status line."""
     def __init__(self):self.text=''
@@ -256,6 +361,11 @@ class MonitorFlow(Sessions,unittest.TestCase):
             self.session(THIRD,[message('林冲的枪缨请按我的标注调整，保留红色',image())])
             watch.start();watch.future.result(timeout=60);watch.poll()
             self.assertEqual([d['session'] for d in contributions.links(self.root,'owner')],[SID])
+            # The automatic link was wrong: taken back, it leaves the role's record and the style library by itself.
+            contributions.dismiss(self.root,'owner',SID,role)
+            watch.start();watch.future.result(timeout=60);watch.poll()
+            self.assertIsNone(watch.document(role))
+            self.assertNotIn('武松的披风请按我的标注调整',json.dumps(collect.saved(self.root,WATER),ensure_ascii=False))
             watch.pool.shutdown(wait=True)
 
 if __name__=='__main__':unittest.main()

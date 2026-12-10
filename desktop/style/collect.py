@@ -1,8 +1,9 @@
 """Feed the owner's archived revision comments into the style library.
 
-Source: the newest 人工设计贡献 document of every role in the series (written by desktop.contributions from
-the linked Codex sessions). Those documents hold only the owner's own messages; AI replies were never stored
-as instructions, so no AI output can reach the style library through this path. A comment counts as verified
+Source: the 人工设计贡献 record of every role in the series (written by desktop.contributions from the linked
+Codex sessions; what each computer read from the sessions it holds, added up). Those documents hold only the
+owner's own messages; AI replies were never stored as instructions, so no AI output can reach the style
+library through this path. A comment counts as verified
 when its pixel check confirmed the change was kept in the current work.
 """
 import json
@@ -16,11 +17,12 @@ def entries(root, owner, series):
     rows = []
     verified = set()
     skipped = []
+    taken = contributions.index(root, owner)[1] if owner else {}     # an automatic link that was taken back counts no more
     for role in drive.role_dirs(root):
         if role.split('/', 1)[0] != series:
             continue
         try:
-            doc = contributions.latest(root, role, owner) if owner else latest_any(root, role)
+            doc = contributions.latest(root, role, owner, taken.get(role, ())) if owner else latest_any(root, role)
         except (ValueError, OSError) as exc:
             skipped.append((role, str(exc)))
             continue
@@ -51,7 +53,7 @@ def entries(root, owner, series):
 
 
 def latest_any(root, role):
-    """Newest contribution document of a role whichever account wrote it (the archive has one owner).
+    """A role's contribution record whichever account wrote it (the archive has one owner).
 
     The read-only preview has no signed-in account, so it cannot derive the owner's folder name.
     """
@@ -69,7 +71,7 @@ def latest_any(root, role):
             doc = contributions.read_json(path)
             if doc.get('schema') == contributions.SCHEMA and doc.get('role') == role:
                 docs.append(doc)
-    return max(docs, key=lambda d: d.get('checked_at', ''), default=None)
+    return contributions.combined(docs)
 
 
 def refresh(root, owner, series):

@@ -71,11 +71,17 @@ def _index(root,owner):
 
 def links(root,owner):
     """The owner's own choices always count; automatic links count until they are taken back."""
-    chosen,automatic,refused=_index(root,owner)
-    return list({**{k:v for k,v in automatic.items() if k not in refused},**chosen}.values())
+    return index(root,owner)[0]
 
 def dismissed(root,owner):
     return _index(root,owner)[2]
+
+def index(root,owner):
+    """(the links that count, {role: sessions whose automatic link to it was taken back}) in one reading."""
+    chosen,automatic,refused=_index(root,owner);taken={}
+    for sid,role in refused:
+        if (sid,role) not in chosen:taken.setdefault(role,set()).add(sid)
+    return list({**{k:v for k,v in automatic.items() if k not in refused},**chosen}.values()),taken
 
 def archive_base(root,role,owner):
     if role not in drive.role_dirs(root):raise ValueError('角色目录不存在')
@@ -87,16 +93,78 @@ def archive_base(root,role,owner):
     if not folder:raise ValueError('本角色有多个创作档案目录，需要指定一次归档位置')
     return [*parts,folder,'人工设计贡献',owner_key(owner)]
 
-def latest(root,role,owner):
+_READ={}     # version documents are written once and named by their content: each is read from the Drive once
+
+def versions(root,role,owner):
+    """Every stored version document of the role, whichever computer wrote it. Never changed by callers."""
     base=archive_base(root,role,owner)
     folder=drive.resolve(root,[*base,'versions'],reading=True)
-    if not folder.is_dir():return None
+    if not folder.is_dir():return []
     docs=[]
     for p in folder.glob('*.json'):
         if sources.linked(p):continue
-        doc=read_json(p)
+        key=str(p)
+        if key not in _READ:_READ[key]=read_json(p)
+        doc=_READ[key]
         if doc.get('schema')==SCHEMA and doc.get('role')==role:docs.append(doc)
-    return max(docs,key=lambda d:d.get('checked_at',''),default=None)
+    return docs
+
+def newest(docs,device=None):
+    """The newest document of every computer, oldest first; with device, that computer's alone (or None)."""
+    last={}
+    for doc in docs:
+        name=doc.get('device','')
+        if name not in last or doc.get('checked_at','')>last[name].get('checked_at',''):last[name]=doc
+    if device is not None:return last.get(device)
+    return sorted(last.values(),key=lambda d:d.get('checked_at',''))
+
+def combined(docs,refused=()):
+    """One record of a role out of what every computer knows; None when there is nothing to show.
+
+    A session's original stays on the computer it was held on, so each computer reads only part of a role's
+    sessions. The newest document of each computer is added up; none replaces another, and a computer that
+    could read nothing adds nothing. refused: sessions whose automatic link to the role was taken back. What
+    came only from them is left out, on every computer at once and without waiting for the one that holds them.
+    """
+    parts=newest(docs)
+    if not parts:return None
+    cited=lambda row:[o for o in row.get('origins',[]) if o.get('session') not in refused]
+    if len(parts)==1 and all(cited(row)==row.get('origins',[]) for row in parts[0].get('records',[])):return parts[0]
+    read=[d for d in parts if d.get('sources')] or parts[-1:]
+    last=read[-1]
+    # The state of the work the checks are measured against: the newest one a computer could determine.
+    current=next((d['current'] for d in reversed(read) if d.get('current',{}).get('sha256')),last.get('current',{}))
+    records={}
+    for doc in read:                                   # oldest first: a newer check of the same change replaces an older one
+        for row in doc.get('records',[]):
+            origins=cited(row)
+            if not origins:continue
+            check=row.get('check') or {}
+            if check.get('status')=='pixel-confirmed' and current.get('sha256') and doc.get('current',{}).get('sha256')!=current['sha256']:
+                # Confirmed against an earlier state of the work: not claimed until the computer holding the session checks again.
+                row=dict(row,check=dict(check,status='unverified',reason='当前作品已更新，等待持有会话原件的电脑重新核对'))
+            key=row.get('merge_key') or row['id'];seen=records.get(key)
+            records[key]=dict(row,origins=[*(seen['origins'] if seen else []),*(o for o in origins if not seen or o not in seen['origins'])])
+    rows=sorted(records.values(),key=lambda r:(r.get('original_time',''),r.get('id','')))
+    used={h for row in rows for h in row.get('images',{}).values()}
+    images={h:ref for doc in read for h,ref in doc.get('images',{}).items() if h in used}
+    held={s.get('session') for doc in read for s in doc.get('sources',[])}-set(refused)
+    missing={sid for doc in parts for sid in doc.get('missing_sessions',[])}-held-set(refused)
+    if refused and not rows and not held and not missing:return None      # all it ever held was taken back
+    excluded={}
+    for doc in read:
+        for reason,count in doc.get('excluded',{}).items():excluded[reason]=excluded.get(reason,0)+count
+    return dict(last,current=current,devices=[d.get('device','') for d in read],records=rows,images=images,
+                input_signature=analysis.digest(packed([sorted(d.get('input_signature','') for d in read),sorted(records)])),
+                sources=[dict(s,device=doc.get('device','')) for doc in read for s in doc.get('sources',[])],
+                missing_sessions=sorted(missing),excluded=excluded,
+                statistics=dict(effective=sum(r['check']['status']=='pixel-confirmed' for r in rows),
+                                unverified=sum(r['check']['status']!='pixel-confirmed' for r in rows),stored_images=len(images),
+                                candidate_messages=sum(d.get('statistics',{}).get('candidate_messages',0) for d in read)))
+
+def latest(root,role,owner,refused=()):
+    """The role's record as all computers together know it (see combined)."""
+    return combined(versions(root,role,owner),refused)
 
 def current_work(root,assets,role):
     project,folder=role.split('/')
@@ -141,7 +209,7 @@ def save_image(root,base,item):
     path=immutable(root,[*base,'media',item['hash']+'.'+ext],item['data'])
     return dict(path=path.relative_to(root).as_posix(),sha256=item['hash'],original=True)
 
-def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False):
+def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False,refused=()):
     project,folder=role.split('/');person=(project,library.role_folder(folder)[0])
     base=archive_base(root,role,owner)
     current,current_meta=current_work(root,assets,role)
@@ -162,9 +230,15 @@ def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False):
             source_states.append(dict(session=sid,source_name=Path(path).name,offset=data['offset'],tail=data['tail'],stamp=data['stamp']))
             for reason,count in data['excluded'].items():excluded[reason]=excluded.get(reason,0)+count
     stamp=analysis.digest(packed([source_states,current_meta,sorted(source_rows)]))
-    prior=latest(root,role,owner)
-    if prior and prior.get('input_signature')==stamp:
-        return prior,drive.resolve(root,[*base,'versions',analysis.digest(packed(prior))+'.json'],reading=True)
+    # Each computer answers for what it can read itself. Comparing with another computer's document, which
+    # was read from other sessions, made two computers rewrite the record in turns without end.
+    stored=versions(root,role,owner)
+    mine=newest(stored,platform.node())
+    if mine and mine.get('input_signature')==stamp:
+        return combined(stored,refused),drive.resolve(root,[*base,'versions',analysis.digest(packed(mine))+'.json'],reading=True)
+    if not source_states:
+        # None of the role's sessions is held here: this computer has nothing to add and writes nothing.
+        return combined(stored,refused) or unread(owner,role,stamp,current_meta,missing),None
     all_messages.sort(key=lambda m:(m['time'],m['line']))
     records,images,duplicates=analysis.analyze(all_messages,current,stop)
     # Chat windows can share literal directives and the same image bytes.
@@ -188,20 +262,28 @@ def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False):
             filename=analysis.digest(data)+'.png'
             file=immutable(root,[*base,'comparisons',filename],data)
             row['comparison']=dict(path=file.relative_to(root).as_posix(),sha256=analysis.digest(data),derivative=True)
-    doc=dict(schema=SCHEMA,owner=owner_key(owner),role=role,checked_at=datetime.now(timezone.utc).isoformat(),
-             device=platform.node(),input_signature=stamp,current=current_meta,records=records,images=refs,
-             sources=source_states,missing_sessions=missing,excluded={**excluded,**duplicates},
-             engine='local-pixels/1',limitation=analysis.LIMIT,
-             vision_ai=dict(enabled=False,transmits_private_data=False),
-             statistics=dict(effective=sum(r['check']['status']=='pixel-confirmed' for r in records),
-                             unverified=sum(r['check']['status']!='pixel-confirmed' for r in records),
-                             stored_images=len(refs),candidate_messages=sum(m['speaker']=='user' for m in all_messages)),
-             storage='Drive 写入已回读 · pCloud 服务器尚未核验')
+    doc=document(owner,role,stamp,current_meta,records,refs,source_states,missing,{**excluded,**duplicates},
+                 sum(m['speaker']=='user' for m in all_messages))
     # The immutable document is the commit point. Incomplete attempts leave reusable media only.
     if stop():raise InterruptedError('已停止归档')
     data=packed(doc)
     file=immutable(root,[*base,'versions',analysis.digest(data)+'.json'],data)
-    return doc,file
+    return combined([*stored,doc],refused),file
+
+def document(owner,role,stamp,current,records,images,states,missing,excluded,candidates):
+    return dict(schema=SCHEMA,owner=owner_key(owner),role=role,checked_at=datetime.now(timezone.utc).isoformat(),
+                device=platform.node(),input_signature=stamp,current=current,records=records,images=images,
+                sources=states,missing_sessions=missing,excluded=excluded,
+                engine='local-pixels/1',limitation=analysis.LIMIT,
+                vision_ai=dict(enabled=False,transmits_private_data=False),
+                statistics=dict(effective=sum(r['check']['status']=='pixel-confirmed' for r in records),
+                                unverified=sum(r['check']['status']!='pixel-confirmed' for r in records),
+                                stored_images=len(images),candidate_messages=candidates),
+                storage='Drive 写入已回读 · pCloud 服务器尚未核验')
+
+def unread(owner,role,stamp,current,missing):
+    """What is shown while no computer has read any of the role's sessions yet. Not stored."""
+    return document(owner,role,stamp,current,[],{},[],missing,{},0)
 
 def sync_index(cloud,root,path,doc,snapshot):
     owner=cloud.session['owner']

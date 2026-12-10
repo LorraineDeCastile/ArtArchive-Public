@@ -11,6 +11,7 @@ class ContributionMonitor:
         self.app=app
         self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='ArtContributions')
         self.future=None;self.stop=Event();self.docs={};self.owner=None;self.status='';self.note='';self.linked=[]
+        self.taken=None                          # role -> sessions whose link was taken back, as the last check found them
         self.alarm=app.root.after(3500,self.start)
         app.root.bind('<Destroy>',self.closed,add='+')
 
@@ -18,7 +19,7 @@ class ContributionMonitor:
         if event.widget==self.app.root:self.reset();self.pool.shutdown(wait=False,cancel_futures=True)
 
     def reset(self):
-        self.stop.set();self.docs={};self.status='';self.owner=None
+        self.stop.set();self.docs={};self.status='';self.owner=None;self.taken=None
 
     def request(self):
         if self.alarm:self.app.root.after_cancel(self.alarm)
@@ -33,7 +34,7 @@ class ContributionMonitor:
         snapshot=app.snapshot.copy();store=app.store
         def work():
             root=drive.locate()
-            if not root:return {},'pCloud Drive 尚未挂载',[]
+            if not root:return {},'pCloud Drive 尚未挂载',[],None
             catalog=history.Catalog(snapshot)
             sources=contribution_sources.discover(root,store.get('contribution-extra-sources-'+contributions.owner_key(owner),[]))
             made=[]
@@ -41,23 +42,21 @@ class ContributionMonitor:
                 # New sessions that plainly belong to one Water Margin role are linked without a dialog.
                 try:made=contribution_auto.run(root,owner,sources,catalog,store,stop.is_set)
                 except (OSError,ValueError):pass
-            links=contributions.links(root,owner)
-            if not links:return {},'',made
+            links,taken=contributions.index(root,owner)
             found={r['id']:r['paths'] for r in sources}
             roles=defaultdict(dict);waiting=0
             for link in links:
                 if link['adapter']!='codex' or not link['role']:waiting+=1;continue
                 roles[link['role']][link['session']]=found.get(link['session'],[])
-            if not roles:return {},f'{waiting} 个会话等待角色或来源',made
-            rows,_=library.scan(root,[]);assets=library.inventory(rows,snapshot,[])
-            docs={};failures=[]
+            docs={};failures=[f'{waiting} 个会话等待角色或来源'] if waiting and not roles else []
+            if roles:rows,_=library.scan(root,[]);assets=library.inventory(rows,snapshot,[])
             for role,sessions in roles.items():
                 if stop.is_set():break
                 try:
-                    doc,path=contributions.process(root,owner,role,sessions,assets,catalog,store,stop.is_set)
+                    doc,path=contributions.process(root,owner,role,sessions,assets,catalog,store,stop.is_set,taken.get(role,()))
                     if stop.is_set() or app.cloud.session.get('owner')!=owner:break
-                    if path:
-                        indexed='contribution-index-'+doc['input_signature']
+                    if path:                     # the version this computer wrote itself, once
+                        indexed='contribution-index-'+path.stem
                         if not store.get(indexed,False):
                             try:
                                 contributions.sync_index(app.cloud,root,path,doc,snapshot);store.set(indexed,True)
@@ -65,16 +64,21 @@ class ContributionMonitor:
                     if doc['current'].get('reason'):failures.append(doc['current']['reason'])
                     docs[role]=doc
                 except (OSError,ValueError,KeyError,InterruptedError) as error:failures.append(str(error))
-            # The style library follows the archive by itself once a role's record has changed.
-            series=defaultdict(list)
+            # The style library follows the archive by itself once a role's record has changed. A series whose
+            # last link was taken back is tidied once more, so nothing of that session stays in it.
+            series={role.split('/')[0]:[] for role in roles}        # every series that still has linked sessions
             for role,doc in docs.items():series[role.split('/')[0]].append(role+'|'+doc['input_signature'])
-            for name,marks in series.items():
-                if stop.is_set() or app.cloud.session.get('owner')!=owner:break
-                mark='contribution-style-'+contributions.owner_key(owner)+'-'+name
-                if store.get(mark)!=sorted(marks):
-                    try:collect.refresh(root,owner,name);store.set(mark,sorted(marks))
-                    except (OSError,ValueError,KeyError) as error:failures.append('风格库整理稍后重试：'+str(error)[:60])
-            return docs,'；'.join(dict.fromkeys(failures)),made
+            known='contribution-style-'+contributions.owner_key(owner);later=set(series)
+            for name in sorted({*series,*store.get(known,[])}):
+                mark=known+'-'+name;marks=sorted(series.get(name,[]))
+                if stop.is_set() or app.cloud.session.get('owner')!=owner:later.add(name);continue
+                if name in series and not marks:continue          # its roles could not be checked this time
+                if store.get(mark,[])!=marks:
+                    try:collect.refresh(root,owner,name);store.set(mark,marks)
+                    except (OSError,ValueError,KeyError) as error:
+                        failures.append('风格库整理稍后重试：'+str(error)[:60]);later.add(name)
+            if sorted(later)!=store.get(known,[]):store.set(known,sorted(later))
+            return docs,'；'.join(dict.fromkeys(failures)),made,(set(roles),taken)
         self.future=self.pool.submit(work)
         app.root.after(250,self.poll)
 
@@ -84,7 +88,10 @@ class ContributionMonitor:
         job,self.future=self.future,None
         if self.app.cloud.session.get('owner')==self.owner and not self.stop.is_set():
             try:
-                docs,self.note,made=job.result();self.docs.update(docs);self.linked=made
+                docs,self.note,made,state=job.result();self.linked=made
+                if state:                        # a role without links is read afresh, so a link taken back is gone at once
+                    roles,self.taken=state;self.docs={role:doc for role,doc in self.docs.items() if role in roles}
+                self.docs.update(docs)
                 pending=len(contribution_auto.pending(self.app.store,self.owner))
                 auto=(f'自动关联 {len(made)} 个新会话（'+'、'.join(dict.fromkeys(r.split('/')[-1] for _,r in made))+'）· ' if made else '')
                 self.status=auto+f'人工贡献已核对 {len(docs)} 个角色'+(f' · {pending} 个会话待确认角色' if pending else '')+(' · '+self.note if self.note else '')
@@ -97,7 +104,7 @@ class ContributionMonitor:
         if role in self.docs:return self.docs[role]
         root=drive.locate()
         if root and self.app.cloud.session:
-            doc=contributions.latest(root,role,self.app.cloud.session['owner'])
+            doc=contributions.latest(root,role,self.app.cloud.session['owner'],(self.taken or {}).get(role,()))
             if doc:self.docs[role]=doc
             return doc
         return None
