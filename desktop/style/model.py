@@ -150,27 +150,60 @@ FINAL = ('成品', '完稿', '定稿', '交付', 'final')
 PICTURES = ('.png', '.jpg', '.jpeg', '.webp')
 
 
+FINAL_FOLDER = ('最终成品', '正式成品', '最终PNG', '定稿', '成品', '交付')
+SKIP_FOLDER = ('人工设计贡献', '创作记录', '创作档案', '参考', '截图', '授权', 'AI迭代', 'AI生成', '草稿', '草图', '过程')
+PROCESS = ('草稿', '草图', '线稿', '过程', '局部', '批注', '标注', '修改', '迭代', '参考', '截图')
+SEARCH_DEPTH = 3
+SEARCH_FILES = 4000
+
+
+def role_pictures(base):
+    """(file, folders below the role, size, time) for pictures in a role folder, a few levels deep.
+
+    Folder listings only: no file is opened. Record, reference and process folders are not entered.
+    """
+    found, queue, seen = [], [(base, ())], 0
+    while queue:
+        folder, below = queue.pop(0)
+        try:
+            entries = sorted(folder.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if drive.linked(entry) or not drive.safe_part(entry.name):
+                continue
+            if entry.is_dir():
+                if len(below) < SEARCH_DEPTH and not any(word in entry.name for word in SKIP_FOLDER):
+                    queue.append((entry, (*below, entry.name)))
+            elif entry.suffix.lower() in PICTURES:
+                seen += 1
+                if seen > SEARCH_FILES:
+                    return found
+                info = entry.stat()
+                found.append((entry, below, info.st_size, info.st_mtime_ns))
+    return found
+
+
 def suggested_exemplars(root, series, limit=24):
     """Finished pictures to show before the owner has chosen exemplars: one per character, nothing is recorded.
 
-    Preference: a picture named as final, then one in the deliverables folder, then the newest picture.
-    Only folder listings are read here; no file is opened and no PSD is considered.
+    Preference: a picture in a folder for finished work, then one named as final, then a picture that is not
+    process material, the newest first. Only folder listings are read; no file is opened, no PSD considered.
     """
     items = []
     for role in drive.role_dirs(root):
         if role.split('/', 1)[0] != series:
             continue
         base = drive.resolve(root, [drive.ROLES, *role.split('/')], reading=True)
-        found = []
-        for folder in (base, *(d for d in sorted(base.iterdir()) if d.is_dir() and not drive.linked(d) and '交付' in d.name)):
-            for file in folder.iterdir():
-                if file.suffix.lower() in PICTURES and file.is_file() and not drive.linked(file):
-                    info = file.stat()
-                    named = any(word in file.stem.casefold() for word in FINAL)
-                    process = any(word in file.stem for word in ('草稿', '草图', '线稿', '过程', '局部', '批注', '标注'))
-                    found.append((not named, process, folder is base, -info.st_mtime_ns, file, info.st_size))
-        if found:
-            *_, file, size = min(found, key=lambda row: row[:4])
+        ranked = []
+        for file, below, size, stamp in role_pictures(base):
+            stem = file.stem.casefold()
+            placed = any(word in name for name in below for word in FINAL_FOLDER)
+            named = any(word in stem for word in FINAL)
+            process = any(word in file.stem for word in PROCESS)
+            ranked.append((process, not placed, not named, len(below), file.suffix.lower() != '.png', -stamp, file, size))
+        if ranked:
+            *_, file, size = min(ranked, key=lambda row: row[:6])
             items.append(dict(path=file.relative_to(root).as_posix(), sha256='', bytes=size, note='', suggested=True))
         if len(items) >= limit:
             break

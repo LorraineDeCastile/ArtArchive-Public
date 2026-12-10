@@ -130,5 +130,90 @@ class ReleaseNotes(unittest.TestCase):
         self.assertIn('## ' + VERSION, changelog)
 
 
+CHECK = """import os, subprocess, sys, types      # subprocess first: it must see the real platform
+from pathlib import Path
+if os.name != 'nt':
+    for name in ('msvcrt', 'winreg'):
+        sys.modules[name] = types.ModuleType(name)
+    sys.modules['msvcrt'].locking = lambda *a: None
+    sys.modules['msvcrt'].LK_NBLCK = sys.modules['msvcrt'].LK_UNLCK = sys.modules['msvcrt'].LK_LOCK = 0
+from desktop import drive
+archive = Path(sys.argv[1])
+drive.locate = lambda: archive            # stands in for the mounted Drive
+sys.argv = ['release_check', '--series', sys.argv[2]]
+from maintenance import release_check
+release_check.main()
+"""
+
+
+class RealLayout(unittest.TestCase):
+    """The owner's archive keeps a role's pictures in sub-folders and may not have any linked session yet."""
+    def setUp(self):
+        holder = TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name)
+        self.root = self.tmp / 'archive'
+        patcher = unittest.mock.patch.dict(os.environ, {'ARTARCHIVE_PROFILE': '', 'ARTARCHIVE_PREVIEW_ROOT': '',
+                                                        'ARTARCHIVE_PREVIEW_SOURCE': '', 'ARTARCHIVE_RUNTIME_ROOT': ''})
+        patcher.start(); self.addCleanup(patcher.stop)
+        self.series = preview.SERIES
+        for folder in preview.FOLDERS:
+            (self.root / folder).mkdir(parents=True)
+        for number, name in (('006', '林冲'), ('014', '武松')):
+            role = self.root / drive.ROLES / self.series / (number + name)
+            for sub in ('1.源文档', '2.创作档案/过程图', '3.交付物件'):
+                (role / sub).mkdir(parents=True)
+            (role / '1.源文档' / (name + '.psd')).write_bytes(b'8BPS synthetic')
+            preview.picture(role / '1.源文档' / (name + '.png'), name, (90, 80, 70), '成稿')
+            preview.picture(role / '1.源文档' / (name + '-局部修改.png'), name, (90, 80, 70), '局部')
+            preview.picture(role / '2.创作档案' / '过程图' / (name + '-迭代3.png'), name, (60, 60, 60), '迭代')
+
+    def check(self, root):
+        done = subprocess.run([sys.executable, '-c', CHECK, str(root), '水浒'], cwd=REPO, capture_output=True,
+                              env={**os.environ, 'PYTHONPATH': str(REPO), 'PYTHONIOENCODING': 'utf-8', 'TMPDIR': str(self.tmp)})
+        text = done.stdout.decode('utf-8', 'replace')
+        self.assertIn('{', text, done.stderr.decode('utf-8', 'replace')[-800:])
+        return done.returncode, json.loads(text[text.index('{'):text.rindex('}') + 1])
+
+    def test_finished_pictures_are_found_in_sub_folders_and_process_material_is_left_out(self):
+        from desktop.style import model
+        works = model.suggested_exemplars(self.root, self.series)
+        self.assertEqual([w['path'].split('/', 2)[2] for w in works], ['006林冲/1.源文档/林冲.png', '014武松/1.源文档/武松.png'])
+        role = self.root / drive.ROLES / self.series / '014武松'
+        preview.picture(role / '3.交付物件' / '武松-交付.png', '武松', (90, 80, 70), '交付')
+        self.assertIn('014武松/3.交付物件/武松-交付.png', [w['path'].split('/', 2)[2] for w in model.suggested_exemplars(self.root, self.series)])
+        only = self.root / drive.ROLES / self.series / '023只有过程'
+        (only / '2.创作档案').mkdir(parents=True)
+        preview.picture(only / '2.创作档案' / '迭代1.png', '过程', (60, 60, 60), '迭代')
+        self.assertEqual(len(model.suggested_exemplars(self.root, self.series)), 2, 'process pictures are never suggested')
+
+    def test_check_passes_without_linked_sessions_and_says_so(self):
+        before = {p.relative_to(self.root).as_posix(): storage.file_hash(p) for p in self.root.rglob('*') if p.is_file()}
+        code, report = self.check(self.root)
+        self.assertEqual((code, report['passed'], report['problems']), (0, True, []))
+        self.assertEqual(report['suggested_exemplars'], 2)
+        self.assertEqual(report['thumbnails_made'], 2)
+        self.assertTrue(any('还没有关联过 Codex 会话' in note for note in report['notices']))
+        self.assertEqual(report['structure']['roles_with_pictures_in'], {'1.源文档': 2})
+        self.assertEqual(report['structure']['records']['record_files'], 0)
+        after = {p.relative_to(self.root).as_posix(): storage.file_hash(p) for p in self.root.rglob('*') if p.is_file()}
+        self.assertEqual(after, before, 'the archive is only read')
+
+    def test_check_reads_existing_records_and_fails_without_any_finished_picture(self):
+        sample = self.tmp / 'sample'
+        sample.mkdir()
+        preview.build(sample)
+        code, report = self.check(sample)
+        self.assertEqual((code, report['notices']), (0, []))
+        self.assertGreater(report['comments']['verified'], 5)
+        self.assertGreater(report['structure']['records']['record_files'], 0)
+        for file in list((self.root / drive.ROLES).rglob('*.png')):
+            if '2.创作档案' not in file.parts:
+                file.unlink()
+        code, report = self.check(self.root)
+        self.assertEqual(code, 1)
+        self.assertEqual(report['problems'], ['没有找到可以展示的成品图'])
+
+
 if __name__ == '__main__':
     unittest.main()
