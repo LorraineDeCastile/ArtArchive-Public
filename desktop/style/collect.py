@@ -20,7 +20,7 @@ def entries(root, owner, series):
         if role.split('/', 1)[0] != series:
             continue
         try:
-            doc = contributions.latest(root, role, owner)
+            doc = contributions.latest(root, role, owner) if owner else latest_any(root, role)
         except (ValueError, OSError) as exc:
             skipped.append((role, str(exc)))
             continue
@@ -30,7 +30,10 @@ def entries(root, owner, series):
             origin = (record.get('origins') or [{}])[0]
             if not record.get('id') or not record.get('instruction'):
                 continue
-            rows.append((role, dict(id=record['id'], speaker='user', text=record['instruction'],
+            pictures = doc.get('images') or {}
+            pair = {side: (pictures.get((record.get('images') or {}).get(side)) or {}).get('path', '')
+                    for side in ('before', 'after')}
+            rows.append((role, dict(id=record['id'], speaker='user', text=record['instruction'], **pair,
                                     session=origin.get('session', ''), line=origin.get('line'),
                                     time=record.get('original_time') or origin.get('time', ''),
                                     personal=str(record.get('kind', '')).startswith('本人上传'),
@@ -39,6 +42,28 @@ def entries(root, owner, series):
             if record.get('check', {}).get('status') == 'pixel-confirmed':
                 verified.add(record['id'])
     return rows, verified, skipped
+
+
+def latest_any(root, role):
+    """Newest contribution document of a role whichever account wrote it (the archive has one owner).
+
+    The read-only preview has no signed-in account, so it cannot derive the owner's folder name.
+    """
+    parent = drive.resolve(root, contributions.archive_base(root, role, '')[:-1], reading=True)
+    if not parent.is_dir():
+        return None
+    docs = []
+    for folder in parent.iterdir():
+        versions = folder / 'versions'
+        if drive.linked(folder) or not versions.is_dir() or drive.linked(versions):
+            continue
+        for path in versions.glob('*.json'):
+            if drive.linked(path):
+                continue
+            doc = contributions.read_json(path)
+            if doc.get('schema') == contributions.SCHEMA and doc.get('role') == role:
+                docs.append(doc)
+    return max(docs, key=lambda d: d.get('checked_at', ''), default=None)
 
 
 def refresh(root, owner, series):

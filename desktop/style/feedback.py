@@ -82,7 +82,8 @@ def organize(series, entries, verified=(), confirmed=()):
             quote = dict(text=text[:400], message=message['id'], session=message.get('session', ''),
                          line=message.get('line'), time=message.get('time', ''), role=role,
                          adoption=adoption_of(message, verified, confirmed), author=authorship(message),
-                         comparison=message.get('comparison', ''))
+                         comparison=message.get('comparison', ''), before=message.get('before', ''),
+                         after=message.get('after', ''))
             found = classify(text)
             if not found:
                 other.append(quote)

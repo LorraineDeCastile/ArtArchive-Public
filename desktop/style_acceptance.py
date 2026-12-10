@@ -368,5 +368,162 @@ class ArtBible(unittest.TestCase):
             self.assertTrue(book['review'] and book['role_rules'])
 
 
+class RealArchiveInPreview(unittest.TestCase):
+    """The preview may read the owner's archive, and writes only into its own folder."""
+    def setUp(self):
+        tmp = TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.real, self.base = Path(tmp.name) / 'real', Path(tmp.name) / 'runtime'
+        from desktop import preview
+        self.preview = preview
+        with unittest.mock.patch.dict(os.environ, {'ARTARCHIVE_PROFILE': '', 'ARTARCHIVE_PREVIEW_SOURCE': ''}):
+            self.real.mkdir()
+            preview.build(self.real)             # stands in for the real library, built outside preview mode
+        import shutil
+        shutil.rmtree(self.real / storage.STYLE_ROOT); shutil.rmtree(self.real / storage.PACK_ROOT)
+        patcher = unittest.mock.patch.dict(os.environ, {'ARTARCHIVE_PROFILE': 'preview', 'ARTARCHIVE_PREVIEW_ROOT': str(self.base),
+                                                        'ARTARCHIVE_PREVIEW_SOURCE': str(self.real)})
+        patcher.start(); self.addCleanup(patcher.stop)
+
+    def tree(self):
+        return {p.relative_to(self.real).as_posix(): (storage.file_hash(p), p.stat().st_mtime_ns)
+                for p in self.real.rglob('*') if p.is_file()}
+
+    def test_every_write_lands_in_the_preview_folder(self):
+        from desktop.style import analysis, bible, collect, thumbs
+        series, before = self.preview.SERIES, self.tree()
+        self.assertEqual(self.preview.source(), self.real)
+        doc, skipped = collect.refresh(self.real, None, series)      # no account: read whichever owner folder exists
+        self.assertEqual(skipped, [])
+        self.assertGreater(doc['counts']['verified'], 5)
+        works = model.suggested_exemplars(self.real, series)
+        self.assertEqual(len(works), 3)
+        self.assertTrue(all('定稿' in w['path'] and w['suggested'] for w in works), 'finals are preferred over sketches')
+        model.set_exemplars(self.real, series, [works[0]['path']])
+        bible.decide(self.real, series, 'depth.mist', scope='role')
+        folder = analysis.make_pack(self.real, series, doc, works, bible.CHAPTERS, [])
+        self.assertTrue(thumbs.thumbnail(self.real, works[0]['path'], 320, self.base / 'cache'))
+        self.assertEqual(self.tree(), before, 'the real archive is byte for byte as it was')
+        overlay = self.preview.overlay()
+        self.assertTrue(folder.is_relative_to(overlay) and overlay.is_relative_to(self.base))
+        self.assertTrue((overlay / storage.STYLE_ROOT / series / 'feedback.json').is_file())
+        self.assertEqual(collect.saved(self.real, series)['counts'], doc['counts'])
+
+    def test_other_real_folders_are_refused_and_sample_mode_hides_the_archive(self):
+        with TemporaryDirectory() as other:
+            (Path(other) / drive.ROLES / '系列').mkdir(parents=True)
+            with self.assertRaises(ValueError):model.ensure_library(Path(other), '系列')
+        self.preview.set_data_mode('sample')
+        self.assertIsNone(self.preview.source())
+        with self.assertRaises(ValueError):model.ensure_library(self.real, self.preview.SERIES)
+        self.preview.set_data_mode('real')
+        self.assertEqual(self.preview.source(), self.real)
+        self.assertNotEqual(drive.locate(), self.real, 'the rest of the program still sees only the synthetic archive')
+
+
+class StyleAnalysis(unittest.TestCase):
+    """The Codex task pack and what is accepted back from it."""
+    def setUp(self):
+        tmp = TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        patcher = unittest.mock.patch.dict(os.environ, {'ARTARCHIVE_PROFILE': 'preview', 'ARTARCHIVE_PREVIEW_ROOT': tmp.name,
+                                                        'ARTARCHIVE_PREVIEW_SOURCE': ''})
+        patcher.start(); self.addCleanup(patcher.stop)
+        from desktop import preview
+        from desktop.style import analysis, bible, collect
+        self.analysis, self.bible, self.series = analysis, bible, preview.SERIES
+        self.root = preview.archive()
+        self.doc = collect.saved(self.root, self.series)
+        self.works = model.exemplars(self.root, self.series)
+
+    def pack(self, stamp):
+        from datetime import datetime, timezone
+        return self.analysis.make_pack(self.root, self.series, self.doc, self.works, self.bible.CHAPTERS, [],
+                                       datetime(2027, 1, stamp, tzinfo=timezone.utc))
+
+    def answer(self, folder, rules, conflicts=()):
+        (folder / 'output' / 'analysis.json').write_text(json.dumps(dict(
+            schema=self.analysis.SCHEMA, summary='s', rules=rules, conflicts=list(conflicts))), encoding='utf-8')
+        found = self.analysis.import_result(self.root, self.series, folder, self.bible.CHAPTERS)
+        book = self.bible.build(self.doc, {}, found)
+        return found, {r['id']: r for c in book['chapters'] for r in c['rules']}, book
+
+    def test_pack_holds_reduced_copies_and_the_owner_words_only(self):
+        folder = self.pack(1)
+        comments = json.loads((folder / 'input' / 'comments.json').read_bytes())
+        self.assertEqual(len(comments), 18)
+        self.assertEqual({c['adoption'] for c in comments}, {'已在定稿中核实保留', '未核实是否采用'})
+        paired = [c for c in comments if 'before' in c]
+        self.assertTrue(paired and all(c['adoption'] != '未核实是否采用' for c in paired))
+        for name in ('AGENTS.md', 'pack.json', 'input/works.json', 'input/roles.json', 'output/示例.json'):
+            self.assertTrue((folder / name).is_file(), name)
+        pictures = list((folder / 'images').rglob('*.jpg'))
+        self.assertEqual(len(pictures), 3 + 2 * len(paired))
+        for picture in pictures:
+            with Image.open(picture) as image:self.assertLessEqual(max(image.size), self.analysis.WORK_EDGE)
+        text = (folder / 'AGENTS.md').read_text(encoding='utf-8')
+        for word in ('applies_when', 'not_when', '未核实', 'output/analysis.json'):self.assertIn(word, text)
+        self.assertEqual(self.analysis.packs(self.root, self.series)[0], folder)
+
+    def test_findings_are_checked_against_the_archive(self):
+        folder = self.pack(2)
+        comments = json.loads((folder / 'input' / 'comments.json').read_bytes())
+        pick = lambda word: next(c['id'] for c in comments if word in c['text'])
+        base = dict(chapter='face', guidance='g', applies_when='硬汉角色', not_when='年轻俊美的角色', works=['w01', 'w99'])
+        found, rules, book = self.answer(folder, [
+            {**base, 'id': 'proven', 'title': '风霜', 'scope': 'series', 'evidence': [pick('风霜'), pick('皱纹'), 'q-invented']},
+            {**base, 'id': 'one-role', 'title': '魁梧', 'scope': 'series', 'evidence': [pick('魁梧')]},
+            {**base, 'id': 'unadopted', 'title': '仰视', 'scope': 'series', 'evidence': [pick('仰视'), pick('枪尖')]},
+            {**base, 'id': 'ai-only', 'title': 'AI 自己的想法', 'scope': 'series', 'evidence': [], 'adoption': 'verified',
+             'status': 'established', 'chapter': 'not-a-chapter', 'chapter_title': '色彩'},
+            {**base, 'id': 'asks', 'title': '雾', 'scope': 'series', 'evidence': [pick('远景的山'), pick('飘动的雾')], 'needs_owner': '室内场景也要雾吗？'},
+            {**base, 'id': 'Bad Id!', 'title': 'x', 'evidence': []}, {**base, 'id': 'proven', 'title': 'duplicate', 'evidence': []},
+        ], [dict(evidence=[pick('凶狠'), pick('不要太凶')], note='n', question='q'), dict(evidence=[pick('凶狠'), 'q-invented'], note='n')])
+        self.assertEqual([r['id'] for r in found['rules']], ['proven', 'one-role', 'unadopted', 'ai-only', 'asks'])
+        self.assertEqual(found['dropped'], 3, 'the invented comment and the two unusable rules')
+        self.assertEqual(found['rules'][0]['works'], ['w01'])
+        proven = rules['ai.proven']
+        self.assertEqual((proven['status'], proven['scope'], proven['adopted']), ('established', 'series', 2))
+        self.assertEqual((proven['applies_when'], proven['not_when']), ('硬汉角色', '年轻俊美的角色'))
+        self.assertTrue(proven['pairs'] and proven['works'])
+        self.assertEqual(rules['ai.one-role']['scope'], 'role', 'one character is not a series rule')
+        self.assertEqual(rules['ai.unadopted']['status'], 'review', 'comments that were never adopted do not establish a rule')
+        self.assertEqual((rules['ai.ai-only']['status'], rules['ai.ai-only']['dimension']), ('review', 'other'))
+        self.assertEqual(rules['ai.ai-only']['quotes'], [])
+        self.assertEqual((rules['ai.asks']['status'], rules['ai.asks']['question']), ('review', '室内场景也要雾吗？'))
+        self.assertEqual(len(book['conflicts']), 1)
+        self.assertEqual(book['source'], 'analysis')
+        established = [r for r in rules.values() if r['status'] == 'established']
+        self.assertTrue(all(r['adopted'] for r in established), 'nothing is established without an adopted comment of the owner')
+        # the owner settles a question and a conflict; both stay settled
+        self.bible.decide(self.root, self.series, 'ai.ai-only', status='rejected')
+        self.bible.decide(self.root, self.series, book['conflicts'][0]['id'], status='accepted')
+        again = self.bible.build(self.doc, self.bible.decisions(self.root, self.series), found)
+        self.assertEqual(again['conflicts'], [])
+        self.assertNotIn('ai.ai-only', [r['id'] for r in again['review']])
+
+    def test_results_are_versioned_and_bad_ones_change_nothing(self):
+        folder = self.pack(3)
+        first = self.analysis.current(self.root, self.series)
+        self.assertIsNone(self.analysis.waiting(self.root, self.series))
+        for bad in ('not json', json.dumps(dict(schema='other', rules=[])), json.dumps(dict(schema=self.analysis.SCHEMA))):
+            (folder / 'output' / 'analysis.json').write_text(bad, encoding='utf-8')
+            with self.assertRaises(ValueError):self.analysis.import_result(self.root, self.series, folder, self.bible.CHAPTERS)
+        self.assertEqual(self.analysis.current(self.root, self.series), first)
+        (folder / 'output' / 'analysis.json').write_text(json.dumps(dict(schema=self.analysis.SCHEMA, rules=[])), encoding='utf-8')
+        self.assertEqual(self.analysis.waiting(self.root, self.series), folder)
+        self.analysis.import_result(self.root, self.series, folder, self.bible.CHAPTERS)
+        self.assertIsNone(self.analysis.waiting(self.root, self.series), 'a result is taken in once')
+        kept = list((self.root / storage.STYLE_ROOT / self.series / 'versions' / 'analysis').glob('*.json'))
+        self.assertEqual(len(kept), 2, 'the sample analysis it replaced is kept beside the new one')
+
+    def test_sample_shows_conditions_and_asks_only_what_is_unsettled(self):
+        book = self.bible.build(self.doc, {}, self.analysis.current(self.root, self.series))
+        rules = {r['id']: r for c in book['chapters'] for r in c['rules']}
+        self.assertIn('年轻俊美', rules['ai.weathered-skin']['not_when'])
+        self.assertEqual(rules['ai.fierce-eyes']['scope'], 'role')
+        self.assertEqual({r['id'] for r in book['review']}, {'ai.detail-hierarchy', 'ai.restrained-effects', 'ai.warm-figure-cool-ground'})
+        self.assertEqual(len(book['conflicts']), 1)
+        self.assertEqual([c['key'] for c in book['chapters']][-1], 'other')
+
+
 if __name__ == '__main__':
     unittest.main()

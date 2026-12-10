@@ -29,11 +29,28 @@ def support_path(root, parts):
     item = Path(root)
     if not item.is_dir() or linked(item):
         raise ValueError('档案库未挂载或包含链接')
+    item = home(item)
     for part in parts:
         item = item / part
         if os.path.lexists(item) and linked(item):
             raise ValueError('风格库或任务包路径包含链接')
     return item
+
+
+def home(root):
+    """The folder that holds the support areas: the archive itself, or the preview overlay.
+
+    A preview that reads the owner's real archive never writes into it: its style library and task packs
+    live in the preview's own folder on the runtime disk.
+    """
+    from desktop import preview
+    if preview.active():
+        real = preview.source()
+        if real is not None and Path(root) == real:
+            return preview.overlay()
+        if not Path(root).is_relative_to(preview.base()):
+            raise ValueError('预览版不能写入真实档案库')
+    return Path(root)
 
 
 def digest(data):

@@ -134,32 +134,89 @@ def rule_state(quotes, decision):
     return status, scope, auto, adopted, roles
 
 
-def build(doc, decisions=None):
-    """Chapters of merged rules for the overview and the chapter pages."""
-    decisions = decisions or {}
-    quotes = quotes_of(doc) if doc else []
-    chapters = []
-    used = set()
-    for dim, title in CHAPTERS:
-        rules = []
+def _evidence(quotes):
+    """Before/after material of the adopted comments behind a rule, one entry per comment."""
+    sheets, pairs = [], []
+    for q in quotes:
+        if q['adoption'] == 'unverified':
+            continue
+        if q.get('comparison') and q['comparison'] not in sheets:
+            sheets.append(q['comparison'])
+        if q.get('before') and q.get('after'):
+            pairs.append(dict(before=q['before'], after=q['after'], role=q['role'], sheet=q.get('comparison', '')))
+    return sheets, pairs
+
+
+def _rule(rule_id, dim, title, guidance, found, decision, **extra):
+    status, scope, auto, adopted, roles = rule_state(found, decision)
+    sheets, pairs = _evidence(found)
+    rule = dict(id=rule_id, dimension=dim, title=(decision.get('statement') or title), guidance=guidance,
+                reworded=bool(decision.get('statement')), status=status, scope=scope, auto=auto, quotes=found,
+                adopted=len(adopted), roles=roles, sessions=len({q['session'] for q in found}),
+                comparisons=sheets, pairs=pairs, applies_when='', not_when='', question='', works=[], origin='catalog',
+                chapter_title='')
+    rule.update(extra)
+    return rule
+
+
+def _catalog_rules(quotes, decisions):
+    rules, used = [], set()
+    for dim, _ in CHAPTERS:
         for key, pattern, phrase, guidance in COMPILED[dim]:
             found = [q for q in quotes if pattern.search(q['text'])]
+            if found:
+                used.update((q['message'], q['text']) for q in found)
+                rules.append(_rule(f'{dim}.{key}', dim, phrase, guidance, found, decisions.get(f'{dim}.{key}', {})))
+    return rules, used
+
+
+def _analysis_rules(quotes, decisions, analysis):
+    """Rules drafted by the style analysis. What counts as adopted is decided here, from the archive."""
+    from desktop.style.analysis import quote_id
+    by_id = {quote_id(q): q for q in quotes}
+    rules, used = [], set()
+    for item in analysis['rules']:
+        found = [by_id[e] for e in item['evidence'] if e in by_id]
+        used.update((q['message'], q['text']) for q in found)
+        rule_id = 'ai.' + item['id']
+        decision = decisions.get(rule_id, {})
+        rule = _rule(rule_id, item['chapter'], item['title'], item['guidance'], found, decision, origin='analysis',
+                     applies_when=item['applies_when'], not_when=item['not_when'], chapter_title=item['chapter_title'],
+                     works=[analysis.get('work_paths', {}).get(w) for w in item['works'] if analysis.get('work_paths', {}).get(w)])
+        roles = {q['role'] for q in found}
+        if 'scope' not in decision:
+            rule['scope'] = item['scope'] if item['scope'] != 'series' or len(roles) != 1 else 'role'
+        if 'status' not in decision:
             if not found:
-                continue
-            used.update((q['message'], q['text']) for q in found)
-            rule_id = f'{dim}.{key}'
-            decision = decisions.get(rule_id, {})
-            status, scope, auto, adopted, roles = rule_state(found, decision)
-            comparisons = []
-            for q in adopted:
-                if q.get('comparison') and q['comparison'] not in comparisons:
-                    comparisons.append(q['comparison'])
-            rules.append(dict(id=rule_id, dimension=dim, title=(decision.get('statement') or phrase),
-                              guidance=guidance, reworded=bool(decision.get('statement')),
-                              status=status, scope=scope, auto=auto, quotes=found, adopted=len(adopted),
-                              roles=roles, sessions=len({q['session'] for q in found}), comparisons=comparisons))
-        order = {s: n for n, s in enumerate(STATUS)}
-        scopes = {s: n for n, (s, _) in enumerate(SCOPES)}
+                rule.update(status='review', question=item['needs_owner'] or '这是 Codex 从作品中观察到的特点，没有你的修改意见作依据。要把它作为规范吗？')
+            elif not rule['adopted']:
+                rule.update(status='review' if len(found) >= 2 else 'candidate',
+                            question='相关意见还没有在定稿中核实保留。' + item['needs_owner'])
+            elif item['needs_owner']:
+                rule.update(status='review', question=item['needs_owner'])
+            else:
+                rule['status'] = 'established'
+        rules.append(rule)
+    return rules, used
+
+
+def build(doc, decisions=None, analysis=None):
+    """Chapters of rules for the overview and the chapter pages.
+
+    With a style analysis the rules are the ones it drafted; without one, the built-in catalog stands in.
+    """
+    decisions = decisions or {}
+    quotes = quotes_of(doc) if doc else []
+    if analysis:
+        every, used = _analysis_rules(quotes, decisions, analysis)
+    else:
+        every, used = _catalog_rules(quotes, decisions)
+    order = {s: n for n, s in enumerate(STATUS)}
+    scopes = {s: n for n, (s, _) in enumerate(SCOPES)}
+    names = list(CHAPTERS) + ([('other', '目录之外的发现')] if any(r['dimension'] == 'other' for r in every) else [])
+    chapters = []
+    for dim, title in names:
+        rules = [r for r in every if r['dimension'] == dim]
         rules.sort(key=lambda r: (order[r['status']], scopes[r['scope']], -r['adopted'], -len(r['quotes']), r['id']))
         core = [r for r in rules if r['status'] == 'established' and r['scope'] == 'series']
         shown = core or [r for r in rules if r['status'] == 'established']
@@ -173,12 +230,24 @@ def build(doc, decisions=None):
                              adopted=len({(q['message'], q['text']) for r in shown for q in r['quotes']
                                           if q['adoption'] != 'unverified'}),
                              roles=sorted({role for r in shown for role in r['roles']}),
-                             comparisons=list(pictures.values())[:3]))
-    every = [r for c in chapters for r in c['rules']]
+                             comparisons=list(pictures.values())[:3],
+                             works=list(dict.fromkeys(w for r in shown for w in r['works']))[:3]))
     loose = [q for q in quotes if (q['message'], q['text']) not in used]
     counts = {scope: sum(r['status'] == 'established' and r['scope'] == scope for r in every) for scope, _ in SCOPES}
     counts['once'] += sum(q['adoption'] != 'unverified' for q in loose)
-    return dict(schema=SCHEMA, chapters=chapters, loose=loose, counts=counts,
+    conflicts = []
+    if analysis:
+        from desktop.style.analysis import quote_id
+        by_id = {quote_id(q): q for q in quotes}
+        for item in analysis['conflicts']:
+            found = [by_id[e] for e in item['evidence'] if e in by_id]
+            key = 'conflict.' + storage.digest('|'.join(sorted(item['evidence'])).encode())[:12]
+            if len(found) >= 2 and decisions.get(key, {}).get('status') is None:
+                conflicts.append(dict(id=key, note=item['note'], question=item['question'], quotes=found))
+    return dict(schema=SCHEMA, chapters=chapters, loose=loose, counts=counts, conflicts=conflicts,
+                source='analysis' if analysis else 'catalog', summary=(analysis or {}).get('summary', ''),
+                analysed=(analysis or {}).get('imported_at', '')[:10],
+                unanalysed=sum(q['adoption'] != 'unverified' for q in loose) if analysis else 0,
                 review=[r for r in every if r['status'] == 'review'],
                 role_rules=[r for r in every if r['status'] == 'established' and r['scope'] == 'role'],
                 once=[r for r in every if r['status'] == 'established' and r['scope'] == 'once'])
@@ -197,7 +266,10 @@ def decisions(root, series):
 def decide(root, series, rule_id, **change):
     """Record the owner's decision on one rule: status accepted/rejected/None, scope, statement."""
     dim, _, key = rule_id.partition('.')
-    if not any(key == point[0] for point in POINTS.get(dim, ())):
+    known = (re.fullmatch(r'[a-z0-9][a-z0-9-]{1,40}', key) if dim == 'ai' else
+             re.fullmatch(r'[0-9a-f]{12}', key) if dim == 'conflict' else
+             any(key == point[0] for point in POINTS.get(dim, ())))
+    if not known:
         raise ValueError('未知的规范条目')
     if change.get('status') not in (None, 'accepted', 'rejected') or change.get('scope') not in (None, *dict(SCOPES)):
         raise ValueError('无效的规范设置')

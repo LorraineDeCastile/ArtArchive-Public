@@ -3,14 +3,17 @@ the full comment table, rule text and versions are the detail page built here. L
 from pathlib import Path
 from queue import Queue, Empty
 from threading import Thread
+import json
 import os
+import shutil
+import subprocess
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from PIL import Image, ImageTk
 
-from desktop import drive, theme
-from desktop.style import bible, collect, model, rules, storage
+from desktop import drive, preview, theme
+from desktop.style import analysis, bible, collect, model, rules, storage
 from desktop.style_bible_view import BibleView
 
 FONT = 'Microsoft YaHei UI'
@@ -50,6 +53,11 @@ class StyleDesk:
         self.doc = None
         self.book = None
         self.exemplar_rows = []
+        self.suggested = []
+        self.real = False
+        self.findings = None
+        self.analysis_state = dict(pack=None, running=False, comments=0, works=0, pairs=0, codex=False)
+        self.refused = None
         self.versions = []
         self.mode = 'home'
         self.make_button = button
@@ -61,6 +69,7 @@ class StyleDesk:
         self.build()
         self.poll()
         self.work(self.find_archive, self.archive_found)
+        self.frame.after(4000, self.watch)
 
     # ---- plumbing -------------------------------------------------------------------------------
     def live(self):
@@ -108,6 +117,9 @@ class StyleDesk:
         self.organize_button = button(bar, '重新整理', self.organize)
         self.organize_button.pack(side='right', padx=4)
         self.tabs = {}
+        self.source_button = button(bar, '', self.switch_source)
+        if self.app.is_preview and os.environ.get('ARTARCHIVE_PREVIEW_SOURCE'):
+            self.source_button.pack(side='right', padx=4)
         switch = tk.Frame(bar, bg=theme.p.panel)
         switch.pack(side='left', padx=18)
         for mode, title in (('home', '设定集总览'), ('detail', '详细资料')):
@@ -234,44 +246,155 @@ class StyleDesk:
 
     # ---- data -----------------------------------------------------------------------------------
     def find_archive(self):
-        root = drive.locate()
+        """The mounted archive. A preview started beside the real library reads it; every write goes to the preview folder."""
+        real = preview.source() if self.app.is_preview else None
+        root = real or drive.locate()
         if not root:
             raise ValueError('未找到已挂载的档案库。请先打开 pCloud Drive，再回到风格库。')
-        return root, model.series_names(root)
+        return root, model.series_names(root), real is not None
 
     def archive_found(self, found):
-        self.archive, names = found
+        self.archive, names, self.real = found
+        self.source_button.configure(text='数据：真实档案（只读）' if self.real else '数据：合成样例')
         self.picker.configure(values=names)
         if not names:
             self.app.status.set('角色创作档案中还没有系列文件夹')
             return
-        self.series.set(next((n for n in names if '水浒' in n), names[0]))
+        if self.series.get() not in names:
+            self.series.set(next((n for n in names if '水浒' in n), names[0]))
         self.open_series()
+
+    def switch_source(self):
+        """Preview only: the owner's archive (read only) or the synthetic sample."""
+        preview.set_data_mode('sample' if self.real else 'real')
+        self.doc = self.book = self.findings = None
+        self.work(self.find_archive, self.archive_found, '正在切换数据来源…')
+
+    def read(self, series):
+        """Everything the pages show, read in one go off the interface thread."""
+        text = model.current_style(self.archive, series)
+        doc = collect.saved(self.archive, series)
+        chosen = model.exemplars(self.archive, series)
+        findings = analysis.current(self.archive, series)
+        newest = next(iter(analysis.packs(self.archive, series)), None)
+        state = dict(pack=None, running=self.analysis_state['running'], comments=0, works=0, pairs=0,
+                     codex=bool(shutil.which('codex')))
+        if newest is not None:
+            pack = json.loads((newest / 'pack.json').read_bytes())
+            if not findings or findings['pack'] != pack.get('created_at'):
+                state.update(pack=newest, comments=len(pack['comments']), works=len(pack['works']), pairs=pack['pairs'])
+        return dict(series=series, text=text if text is not None else model.template(series).decode('utf-8'), doc=doc,
+                    exemplars=chosen, suggested=[] if chosen else model.suggested_exemplars(self.archive, series),
+                    versions=model.style_versions(self.archive, series), findings=findings, state=state,
+                    edited=text is not None and model.unsaved_edit(self.archive, series),
+                    book=bible.build(doc, bible.decisions(self.archive, series), findings) if doc else None)
+
+    def take(self, value):
+        self.text, self.doc, self.exemplar_rows, self.versions, self.book = (
+            value['text'], value['doc'], value['exemplars'], value['versions'], value['book'])
+        self.suggested, self.findings, self.analysis_state = value['suggested'], value['findings'], value['state']
 
     def open_series(self):
         series = self.series.get()
-        def load():
-            text = model.current_style(self.archive, series)
-            doc = collect.saved(self.archive, series)
-            return (series, text if text is not None else model.template(series).decode('utf-8'),
-                    doc, model.exemplars(self.archive, series), model.style_versions(self.archive, series),
-                    text is not None and model.unsaved_edit(self.archive, series),
-                    bible.build(doc, bible.decisions(self.archive, series)) if doc else None)
-        self.work(load, self.loaded, '正在读取 ' + series + ' 风格库…')
+        self.work(lambda: self.read(series), self.loaded, '正在读取 ' + series + ' 风格库…')
 
     def loaded(self, value):
-        series, self.text, self.doc, self.exemplar_rows, self.versions, edited, self.book = value
-        if series != self.series.get():
+        if value['series'] != self.series.get():
             return
+        self.take(value)
         self.fill_nav()
         self.choose()
         self.bible.open('home')
-        note = '；检测到您直接修改过 style.md，下次保存时会先保留这份内容' if edited else ''
+        note = '；检测到您直接修改过 style.md，下次保存时会先保留这份内容' if value['edited'] else ''
+        where = '（只读取真实档案，所有记录保存在预览目录）' if self.real else ''
         if self.doc:
             counts = self.doc['counts']
-            self.app.status.set(f"{series} 风格库 · 已核实采用 {counts['verified']} 条 · 本人确认 {counts['confirmed']} 条 · 待确认 {counts['unverified']} 条{note}")
+            self.app.status.set(f"{value['series']} 风格库{where} · 已核实采用 {counts['verified']} 条 · 本人确认 {counts['confirmed']} 条 · 待确认 {counts['unverified']} 条{note}")
+        elif self.real:
+            self.organize()
         else:
-            self.app.status.set(f'{series} 风格库 · 还没有整理过修改意见，点击「整理本人修改意见」开始{note}')
+            self.app.status.set(f"{value['series']} 风格库 · 还没有整理过修改意见，点击「重新整理」开始{note}")
+
+    # ---- style analysis with Codex --------------------------------------------------------------
+    def make_pack(self):
+        if not self.doc:
+            return
+        series, doc, works = self.series.get(), self.doc, self.exemplar_rows or self.suggested
+        catalog = [dict(chapter=dim, title=phrase, guidance=guidance)
+                   for dim, points in bible.POINTS.items() for _, _, phrase, guidance in points]
+        def run():
+            folder = analysis.make_pack(self.archive, series, doc, works, bible.CHAPTERS, catalog)
+            return folder
+        def done(folder):
+            self.copy_prompt(quiet=True)
+            self.changed('任务包已生成，那句话已复制。在 Codex 中打开任务包文件夹并粘贴发送即可')
+            if hasattr(os, 'startfile'):
+                os.startfile(folder)
+        self.work(run, done, '正在生成风格分析任务包（只读取缩小副本，不改动原图）…')
+
+    def open_pack(self):
+        folder = self.analysis_state['pack']
+        if folder and hasattr(os, 'startfile'):
+            os.startfile(folder)
+
+    def copy_prompt(self, quiet=False):
+        self.frame.clipboard_clear()
+        self.frame.clipboard_append(analysis.PROMPT)
+        if not quiet:
+            self.app.status.set('已复制：' + analysis.PROMPT)
+
+    def run_codex(self):
+        """Hand the pack to the Codex command line already signed in on this computer, when there is one."""
+        folder, program = self.analysis_state['pack'], shutil.which('codex')
+        if not folder or not program or self.analysis_state['running']:
+            return
+        self.analysis_state['running'] = True
+        self.bible.render()
+        def run():
+            try:
+                done = subprocess.run([program, 'exec', '--skip-git-repo-check', '--full-auto', analysis.PROMPT], cwd=folder,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      timeout=3600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                return done.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                return False
+        def done(ok):
+            self.analysis_state['running'] = False
+            if ok and analysis.pending_result(folder):
+                self.take_result(folder)
+            else:
+                self.bible.render()
+                self.app.status.set('Codex 没有完成分析。请在 Codex 中打开任务包文件夹，粘贴已复制的那句话')
+                self.copy_prompt(quiet=True)
+        self.work(run, done, 'Codex 正在分析你的作品和修改记录，可能需要几分钟…')
+
+    def take_result(self, folder):
+        series = self.series.get()
+        def run():
+            try:
+                doc = analysis.import_result(self.archive, series, folder, bible.CHAPTERS)
+            except ValueError:
+                self.refused = storage.file_hash(analysis.pending_result(folder)) if analysis.pending_result(folder) else None
+                raise
+            tail = f"，另有 {doc['dropped']} 处引用不在任务包内，已忽略" if doc['dropped'] else ''
+            return f"已读取 Codex 的分析：{len(doc['rules'])} 条规范草稿、{len(doc['conflicts'])} 处矛盾{tail}"
+        self.work(run, self.changed, '正在核对并读取 Codex 的分析结果…')
+
+    def watch(self):
+        """While a pack is out, look for Codex's result now and then and take it in without being asked."""
+        if not self.live():
+            return
+        folder, series, archive = self.analysis_state['pack'], self.series.get(), self.archive
+        if folder and not self.analysis_state['running']:
+            def look():
+                try:
+                    path = analysis.pending_result(folder)
+                    if path is not None and storage.file_hash(path) != self.refused:
+                        self.jobs.put((lambda _: self.take_result(folder) if (archive, series) == (self.archive, self.series.get()) else None, None, None))
+                except OSError:
+                    pass
+            Thread(target=look, daemon=True).start()
+        self.frame.after(4000, self.watch)
 
     def items(self, key):
         if not self.doc:
@@ -341,13 +464,10 @@ class StyleDesk:
     def changed(self, message):
         self.pending_message = message
         series = self.series.get()
-        def load():
-            doc = collect.saved(self.archive, series)
-            return (model.current_style(self.archive, series), doc,
-                    model.exemplars(self.archive, series), model.style_versions(self.archive, series),
-                    bible.build(doc, bible.decisions(self.archive, series)) if doc else None)
         def show(value):
-            self.text, self.doc, self.exemplar_rows, self.versions, self.book = value
+            if value['series'] != self.series.get():
+                return
+            self.take(value)
             self.bible.render()
             selected = next(iter(self.table.selection()), '')
             self.fill_nav()
@@ -355,7 +475,7 @@ class StyleDesk:
                 self.show_rules()
             self.fill(selected)
             self.app.status.set(self.pending_message)
-        self.work(load, show, message)
+        self.work(lambda: self.read(series), show, message)
 
     # ---- comments, exemplars, versions ----------------------------------------------------------
     def fill(self, keep=''):
@@ -505,7 +625,8 @@ class StyleDesk:
     def organize(self):
         if not self.archive:
             return
-        series, owner = self.series.get(), self.app.cloud.session['owner']
+        series = self.series.get()
+        owner = None if self.real else self.app.cloud.session['owner']   # the preview has no real account
         def run():
             doc, skipped = collect.refresh(self.archive, owner, series)
             total = sum(doc['counts'].values())
@@ -541,7 +662,7 @@ class StyleDesk:
     def open_folder(self):
         if not self.archive:
             return
-        folder = self.archive / storage.STYLE_ROOT / self.series.get()
+        folder = storage.home(self.archive) / storage.STYLE_ROOT / self.series.get()
         if not folder.is_dir():
             self.app.status.set('这个系列的风格库还没有内容，保存规范或整理意见后会自动建立')
         elif hasattr(os, 'startfile'):

@@ -420,6 +420,9 @@ class Portable {
             var start=PrepareStart(app,null,version,LocalDirectory(Path.Combine(runtimeRoot,"runtime")));
             foreach(var name in new[]{"ARTARCHIVE_PORTABLE_VERSION","ARTARCHIVE_PREVIEW_ROOT"}) start.EnvironmentVariables.Remove(name);
             start.EnvironmentVariables["ARTARCHIVE_PROFILE"]="preview";
+            // The style library may read the owner's archive; the program never writes there in preview mode.
+            if(root==null) start.EnvironmentVariables.Remove("ARTARCHIVE_PREVIEW_SOURCE");
+            else start.EnvironmentVariables["ARTARCHIVE_PREVIEW_SOURCE"]=root;
             start.EnvironmentVariables["ARTARCHIVE_PREVIEW_BUILD"]=version;
             start.EnvironmentVariables["ARTARCHIVE_RUNTIME_ROOT"]=runtimeRoot;
             stage="start-client";

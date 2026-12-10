@@ -146,6 +146,37 @@ def set_exemplars(root, series, relatives, notes=None):
     return items
 
 
+FINAL = ('成品', '完稿', '定稿', '交付', 'final')
+PICTURES = ('.png', '.jpg', '.jpeg', '.webp')
+
+
+def suggested_exemplars(root, series, limit=24):
+    """Finished pictures to show before the owner has chosen exemplars: one per character, nothing is recorded.
+
+    Preference: a picture named as final, then one in the deliverables folder, then the newest picture.
+    Only folder listings are read here; no file is opened and no PSD is considered.
+    """
+    items = []
+    for role in drive.role_dirs(root):
+        if role.split('/', 1)[0] != series:
+            continue
+        base = drive.resolve(root, [drive.ROLES, *role.split('/')], reading=True)
+        found = []
+        for folder in (base, *(d for d in sorted(base.iterdir()) if d.is_dir() and not drive.linked(d) and '交付' in d.name)):
+            for file in folder.iterdir():
+                if file.suffix.lower() in PICTURES and file.is_file() and not drive.linked(file):
+                    info = file.stat()
+                    named = any(word in file.stem.casefold() for word in FINAL)
+                    process = any(word in file.stem for word in ('草稿', '草图', '线稿', '过程', '局部', '批注', '标注'))
+                    found.append((not named, process, folder is base, -info.st_mtime_ns, file, info.st_size))
+        if found:
+            *_, file, size = min(found, key=lambda row: row[:4])
+            items.append(dict(path=file.relative_to(root).as_posix(), sha256='', bytes=size, note='', suggested=True))
+        if len(items) >= limit:
+            break
+    return items
+
+
 def role_dossier(root, role):
     """Create roles/<role folder>.md once from the archive folder name; existing text is kept."""
     if role not in drive.role_dirs(root):
