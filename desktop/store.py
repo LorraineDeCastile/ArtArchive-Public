@@ -77,6 +77,10 @@ class Store:
     def set_theme(self, name):
         atomic(self.root/'settings.json', encode(dict(self.pref(), theme=name)))
 
+    def set_pref(self, key, value):
+        # Small per-device choices that must survive cache cleaning; older versions keep keys they do not know.
+        atomic(self.root/'settings.json', encode(dict(self.pref(), **{key: value})))
+
     def set_limit(self, mib):
         if mib not in (8, 16, 32, 64, 128, 256):
             raise ValueError('请选择受支持的缓存容量')

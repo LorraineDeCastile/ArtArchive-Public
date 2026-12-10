@@ -40,7 +40,8 @@ class Studio:
         self.online, self.page = online,PAGES[0]
         self.home_page=PAGES[0]
         self.is_preview=preview.active()
-        if self.store.get('skills_auto',True):threading.Thread(target=self.sync_skills,daemon=True).start()
+        # Agent skills are installed on a computer only after the owner enabled them there once; then kept up to date.
+        if self.store.pref().get('skills')=='on':threading.Thread(target=self.sync_skills,daemon=True).start()
         if self.is_preview:self.test_mount=preview.archive()  # index the synthetic archive while offline
         self.history_batch=preview_cache.load(self.store,cloud.session['owner']) if cloud.session else Batch()
         self.media_roots=()

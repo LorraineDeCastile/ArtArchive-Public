@@ -132,8 +132,10 @@ class Portable {
         }
     }
 
+    // Program files, caches and temporary files never go to the system disk: the roomiest local fixed disk
+    // is chosen once and remembered. With no such disk the launcher stops and says so.
     static string RuntimeRoot(string archive) {
-        var drives=EligibleDrives(archive);
+        var drives=EligibleDrives(archive).Where(d=>d!=SystemDrive).ToArray();
         string preferred=ReadDrive(PreferredDrive), previous=ReadDrive(AutoDrive);
         if(string.Equals(previous,Path.GetPathRoot(Local),StringComparison.OrdinalIgnoreCase)) previous="";
         foreach(var drive in new[]{preferred,previous}.Concat(drives).Distinct().Where(drives.Contains)) {
@@ -145,7 +147,7 @@ class Portable {
             catch(IOException) {} catch(UnauthorizedAccessException) {}
             return path;
         }
-        throw new IOException("未找到可用且至少有 1 GiB 空间的本机 NTFS 磁盘");
+        throw new IOException("ArtArchive 需要一个至少有 1 GiB 可用空间的本机非系统磁盘（NTFS 固定磁盘，不含 pCloud 虚拟盘、网络盘和移动磁盘）。目前没有符合条件的磁盘，已停止，不会改用系统盘（"+SystemDrive.TrimEnd('\\')+"）。");
     }
 
     static void SelectStorage(string archive) {
@@ -154,11 +156,7 @@ class Portable {
             form.Text="ArtArchive · 本机运行和缓存位置";form.Width=440;form.Height=160;
             var box=new ComboBox {Dock=DockStyle.Top,DropDownStyle=ComboBoxStyle.DropDownList};
             box.Items.Add(automatic);
-#if PREVIEW
             box.Items.AddRange(EligibleDrives(archive).Where(d=>d!=SystemDrive).ToArray());
-#else
-            box.Items.AddRange(EligibleDrives(archive));
-#endif
             box.SelectedItem=ReadDrive(PreferredDrive);
             if(box.SelectedIndex<0) box.SelectedIndex=0;
             var ok=new Button {Text="保存，下次启动时生效",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};
@@ -323,8 +321,9 @@ class Portable {
         } catch(IOException) {} catch(UnauthorizedAccessException) {}
     }
 
-#if PREVIEW
     static readonly string SystemDrive=Path.GetPathRoot(Environment.SystemDirectory).ToUpperInvariant();
+
+#if PREVIEW
 
     // Large files never go to the system disk: the program cache, the one-file extraction and the synthetic
     // archive all live under the runtime chosen here. With too little room the launcher stops and says so.

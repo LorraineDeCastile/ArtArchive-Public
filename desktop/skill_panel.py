@@ -75,13 +75,13 @@ class SkillPanel(tk.Toplevel):
         self.desk.make_button(actions, '一键安装并同步' if pending else '重新检查', self.sync if pending else self.refresh, bool(pending)).pack(side='left')
         if blocked:
             self.desk.make_button(actions, '覆盖本机改动', lambda: self.sync(True)).pack(side='left', padx=(8, 0))
-        auto = self.desk.app.store.get('skills_auto', True)
-        self.desk.make_button(actions, '自动同步：开' if auto else '自动同步：关', self.toggle_auto).pack(side='left', padx=(8, 0))
+        auto = self.desk.app.store.pref().get('skills') == 'on'
+        self.desk.make_button(actions, '这台电脑：已启用，自动更新' if auto else '这台电脑：未启用', self.toggle_auto).pack(side='left', padx=(8, 0))
         present = next((r['folder'].parent for r in rows if r['state'] != 'absent'), None)
         if present is not None and hasattr(os, 'startfile'):
             self.desk.make_button(actions, '打开技能文件夹', lambda: os.startfile(present) if present.is_dir() else None).pack(side='left', padx=(8, 0))
         summary = message or ('两个工具都已是最新版本。' if not pending and not blocked else
-                              '自动同步开启时，每次启动 ArtArchive 会为本机已安装的 Codex 和 Claude Code 安装或更新技能。')
+                              '在这台电脑启用后，每次启动 ArtArchive 会为本机的 Codex 和 Claude Code 安装或更新技能；你改动过的技能不会被覆盖。每台电脑单独启用。')
         text(body, summary, 10, theme.p.soft if message else theme.p.muted, wraplength=900).pack(anchor='w', pady=(10, 0))
 
         text(body, '适用系列', 13, bold=True).pack(anchor='w', pady=(22, 8))
@@ -129,6 +129,7 @@ class SkillPanel(tk.Toplevel):
         self.desk.make_button(line, '生成创作任务包', self.make_pack, False).pack(side='left', padx=(10, 0))
 
     def sync(self, force=False):
+        self.desk.app.store.set_pref('skills', 'on')      # pressing install is the owner's confirmation for this computer
         def run():
             changed, skipped = skills.sync(force=force)
             done = f'已为 {len({a for _, a in changed})} 个工具安装或更新 {len(changed)} 项技能。' if changed else '没有需要安装的技能。'
@@ -141,8 +142,12 @@ class SkillPanel(tk.Toplevel):
         self.desk.work(lambda: layers.set_series(archive, name, **change) and '', lambda _: (self.refresh(), self.desk.changed('已更新系列设置')), '正在保存…')
 
     def toggle_auto(self):
-        self.desk.app.store.set('skills_auto', not self.desk.app.store.get('skills_auto', True))
-        self.refresh()
+        store = self.desk.app.store
+        if store.pref().get('skills') == 'on':
+            store.set_pref('skills', 'off')
+            self.refresh()
+        else:
+            self.sync()
 
     def make_pack(self):
         role = f'{self.desk.series.get()}/{self.role.get()}'

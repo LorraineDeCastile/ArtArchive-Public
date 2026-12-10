@@ -129,6 +129,15 @@ class StyleDesk:
             self.tabs[mode] = button(switch, title, lambda mode=mode: self.show(mode))
             self.tabs[mode].pack(side='left', padx=(0, 2))
 
+        self.skill_offer = None
+        if self.app.store.pref().get('skills') is None:
+            # Asked once per computer; afterwards skills install and update by themselves, or stay off.
+            self.skill_offer = offer = tk.Frame(self.frame, bg=theme.p.panel, padx=18, pady=8)
+            offer.pack(fill='x', pady=(1, 0))
+            tk.Label(offer, text='要在这台电脑的 Codex 和 Claude Code 中启用 ArtArchive 风格技能吗？启用后自动保持最新，不会覆盖你改动过的技能。',
+                     bg=theme.p.panel, fg=theme.p.text, anchor='w').pack(side='left')
+            button(offer, '暂不', lambda: self.answer_skills('off')).pack(side='right', padx=4)
+            button(offer, '启用', lambda: self.answer_skills('on'), True).pack(side='right', padx=4)
         self.bible = BibleView(self, self.frame)
         self.detail_frame = tk.Frame(self.frame, bg=theme.p.bg)
         panes = tk.PanedWindow(self.detail_frame, orient='horizontal', bg=theme.p.line, sashwidth=5, bd=0, showhandle=False)
@@ -323,6 +332,16 @@ class StyleDesk:
     def open_storage(self, home=None):
         from desktop.storage_panel import StoragePanel
         self.storage_panel = StoragePanel(self, home)
+
+    def answer_skills(self, choice):
+        self.app.store.set_pref('skills', choice)
+        self.skill_offer.destroy()
+        if choice == 'on':
+            from desktop import skills
+            def done(result):
+                changed, skipped = result
+                self.app.status.set(f'已安装或更新 {len(changed)} 项技能' + (f'，{len(skipped)} 项因本机改动过而保留' if skipped else '') + '。重新打开 Codex 或 Claude Code 后生效。')
+            self.work(skills.sync, done, '正在安装技能…')
 
     def open_skills(self):
         from desktop.skill_panel import SkillPanel

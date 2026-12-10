@@ -25,7 +25,6 @@ def main(out):
     preview.archive()
     root = tk.Tk()
     store = preview.store(Store)
-    store.set('skills_auto', False)          # the screenshots must not install anything on the build machine
     from desktop import skills
     home = preview.base() / 'shot-home'
     for name in ('.claude', '.codex'):
