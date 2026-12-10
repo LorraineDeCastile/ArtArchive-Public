@@ -161,7 +161,11 @@ def main():
     from desktop import preview
     if preview.active():
         # Isolated profile: own lock, settings, cache and synthetic archive; no launcher refresh, no network.
-        home=preview.base();home.mkdir(parents=True,exist_ok=True)
+        home=preview.base()
+        if os.environ.get('ARTARCHIVE_RUNTIME_ROOT') and not os.environ.get('ARTARCHIVE_PREVIEW_ROOT'):
+            from desktop import workspace
+            workspace.adopt(home)   # the owner chose another disk: bring the preview's records along
+        home.mkdir(parents=True,exist_ok=True)
         with (home/'instance.lock').open('ab+') as lock:
             if lock.tell()==0:lock.write(b'1');lock.flush()
             lock.seek(0)

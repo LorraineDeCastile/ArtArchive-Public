@@ -2,7 +2,7 @@
 name: artarchive-style-learning
 description: 从用户的真实作品、历史修改意见和采用结果中提炼个人美术风格规范，并回填 ArtArchive 系列风格库。在需要整理或更新某个系列（水浒传、三国志、Slot 游戏美术等）的风格规范、分析修改记录、处理 ArtArchive 风格分析任务包时使用。Use when asked to analyse the owner's artwork and revision history, or to work on an ArtArchive style analysis pack.
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   source: ArtArchive
 ---
 

@@ -115,6 +115,8 @@ class StyleDesk:
         self.app.theme_picker(bar).pack(side='right', padx=3)
         button(bar, '打开风格库文件夹', self.open_folder).pack(side='right', padx=4)
         button(bar, 'Skill 管理', self.open_skills).pack(side='right', padx=4)
+        if self.app.is_preview:
+            button(bar, '储存位置', self.open_storage).pack(side='right', padx=4)
         self.organize_button = button(bar, '重新整理', self.organize)
         self.organize_button.pack(side='right', padx=4)
         self.tabs = {}
@@ -317,6 +319,10 @@ class StyleDesk:
             self.organize()
         else:
             self.app.status.set(f"{value['series']} 风格库 · 还没有整理过修改意见，点击「重新整理」开始{note}")
+
+    def open_storage(self, home=None):
+        from desktop.storage_panel import StoragePanel
+        self.storage_panel = StoragePanel(self, home)
 
     def open_skills(self):
         from desktop.skill_panel import SkillPanel

@@ -20,7 +20,7 @@ class SkillPanel(tk.Toplevel):
         super().__init__(desk.frame.winfo_toplevel())
         self.desk = desk
         self.title('ArtArchive · Skill 管理')
-        self.geometry('980x720')
+        self.geometry(f'980x{min(860, self.winfo_screenheight() - 90)}')
         self.transient(desk.frame.winfo_toplevel())
         self.configure(bg=theme.p.bg)
         self.body = tk.Frame(self, bg=theme.p.bg, padx=28, pady=22)

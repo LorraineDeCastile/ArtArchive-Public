@@ -20,7 +20,8 @@ class Portable {
     // The preview channel: its own pCloud folder, pointer, signing identity, launcher folder and runtime folder.
     // It never reads or writes the release pointer, the release launcher or the release runtime.
     const string Channel = "预览版", Pointer = "preview.txt", Product = "ArtArchive Preview";
-    const string RuntimeFolder = "ArtArchive-Preview-Runtime", KeyResource = "PreviewPublicKey";
+    // One folder per computer for everything large: <data disk>:\ArtArchive (see desktop/workspace.py).
+    const string RuntimeFolder = @"ArtArchive\Preview", KeyResource = "PreviewPublicKey";
     const string PayloadDomain = "ArtArchive preview v1\n", LauncherDomain = "ArtArchive preview launcher v1\n";
     const string NamePattern = @"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,9}\z";
     static readonly string Local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ArtArchive","PreviewLauncher");
@@ -153,13 +154,21 @@ class Portable {
             form.Text="ArtArchive · 本机运行和缓存位置";form.Width=440;form.Height=160;
             var box=new ComboBox {Dock=DockStyle.Top,DropDownStyle=ComboBoxStyle.DropDownList};
             box.Items.Add(automatic);
+#if PREVIEW
+            box.Items.AddRange(EligibleDrives(archive).Where(d=>d!=SystemDrive).ToArray());
+#else
             box.Items.AddRange(EligibleDrives(archive));
+#endif
             box.SelectedItem=ReadDrive(PreferredDrive);
             if(box.SelectedIndex<0) box.SelectedIndex=0;
             var ok=new Button {Text="保存，下次启动时生效",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};
             form.Controls.Add(box);form.Controls.Add(ok);form.AcceptButton=ok;
             if(form.ShowDialog()!=DialogResult.OK) return;
+#if PREVIEW
+            if(box.SelectedIndex==0) {SaveDrive(PreferredDrive,"");SaveDrive(AutoDrive,"");}
+#else
             if(box.SelectedIndex==0) SaveDrive(PreferredDrive,"");
+#endif
             else {
                 string drive=(string)box.SelectedItem;
                 PrivateRuntime(drive);
@@ -324,8 +333,13 @@ class Portable {
         string preferred=ReadDrive(PreferredDrive), previous=ReadDrive(AutoDrive);
         var free=DriveInfo.GetDrives().ToDictionary(d=>d.Name.ToUpperInvariant(),d=>FreeBytes(d,archive));
         var drives=free.Where(d=>d.Value>0 && d.Key!=SystemDrive && d.Key!=Path.GetPathRoot(Local).ToUpperInvariant())
-            .OrderByDescending(d=>d.Key==preferred).ThenByDescending(d=>d.Key==previous).ThenByDescending(d=>d.Value)
-            .Select(d=>d.Key).ToArray();
+            .OrderByDescending(d=>d.Value).Select(d=>d.Key).ToArray();
+        // A computer keeps the disk it started with: nothing is moved or fetched again unless the owner changes it.
+        string kept=preferred!="" ? preferred : previous;
+        if(kept!="") {
+            if(!drives.Contains(kept)) throw new IOException("这台电脑之前使用 "+kept+" 存放预览版文件，但现在找不到这个磁盘。请接回磁盘，或运行「更换磁盘」重新选择。");
+            drives=new[]{kept};
+        }
         foreach(var drive in drives) {
             string app=Path.Combine(drive,RuntimeFolder,WindowsIdentity.GetCurrent().User.Value,"components",version,expected,"ArtArchive.exe");
             if(free[drive] < (File.Exists(app) ? again : first)) continue;
@@ -337,6 +351,7 @@ class Portable {
             catch(IOException) {} catch(UnauthorizedAccessException) {}
             return path;
         }
+        if(kept!="") throw new IOException(kept+" 剩余空间不足，已停止，不会改用其他磁盘或系统盘。请清理后重试，或运行「更换磁盘」。");
         throw new IOException("预览版需要一个非系统盘来存放运行文件和缓存，至少要有 "+Math.Ceiling(first/1073741824.0)
             +" GiB 可用空间。目前没有符合条件的磁盘，已停止，不会改用系统盘（"+SystemDrive.TrimEnd('\\')+"）。");
     }
@@ -410,7 +425,15 @@ class Portable {
             if(!VersionName(version)) throw new InvalidDataException("版本号无效");
             stage="verify-signature";
             long size;
-            string expected=VerifiedHash(Path.Combine(channel,version),version,out size);
+            string expected;
+            try {expected=VerifiedHash(Path.Combine(channel,version),version,out size);}
+            catch(InvalidDataException) {
+                // Another authorised computer took over publishing: its launcher in pCloud carries the new identity.
+                string mine=Path.Combine(Local,Product+".exe"), theirs=Path.Combine(channel,Product+".exe");
+                if(!localBundle && string.Equals(Self,mine,StringComparison.OrdinalIgnoreCase) && File.Exists(theirs) && Hash(mine)!=Hash(theirs))
+                    throw new InvalidDataException("预览版的发布电脑已更换。请打开 pCloud 的「"+Software+"\\"+Channel+"」文件夹，双击一次 "+Product+".exe，确认使用新的发布电脑后即可继续。");
+                throw;
+            }
             stage="choose-disk";
             string runtimeRoot=PreviewRuntime(root,version,expected,size);
             stage="verify-cache";

@@ -98,13 +98,28 @@ def main(out):
     desk.open_skills()
     pump(2.5)
     panel = desk.skill_panel
-    panel.geometry('980x720+120+40')
+    panel.geometry('980x860+120+10')
     pump(.8)
     shot('10-Skill管理-安装前', 'Skill 管理：两个技能包的版本，以及本机 Codex 和 Claude Code 的安装状态', panel)
     panel.sync()
     pump(3)
     shot('11-Skill管理-安装后', 'Skill 管理：一键安装并同步之后；下方是适用系列和云端用的创作任务包', panel)
     panel.destroy()
+    pump(.5)
+    # The storage panel, on a synthetic ArtArchive folder shaped like the one on a data disk.
+    home = out.parent / 'storage-sample' / 'ArtArchive'
+    for name, size in (('Preview/user/components/ArtArchive.exe', 96), ('Preview/user/preview/cache/thumbs.bin', 22),
+                       ('Preview/user/preview/profile/settings.json', 1), ('Dev/venv/Lib/site-packages.bin', 38),
+                       ('Cache/pip/wheels.bin', 17), ('Publish/readme.txt', 0), ('Temp/extract.tmp', 6), ('Skills/readme.txt', 0)):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        with (home / name).open('wb') as handle:
+            handle.truncate(size * 1024 ** 2)
+    desk.open_storage(home)
+    pump(2)
+    desk.storage_panel.geometry('900x720+140+30')
+    pump(.8)
+    shot('14-储存位置', '储存位置：这台电脑上的统一文件夹、各部分占用，以及打开目录、更换磁盘、安全清理缓存', desk.storage_panel)
+    desk.storage_panel.destroy()
     pump(.5)
     desk.show('detail', 'depth')
     pump(1.5)

@@ -2,7 +2,7 @@
 name: artarchive-style-creation
 description: 按 ArtArchive 系列风格库进行角色与游戏美术创作（水浒传、三国志、Slot 游戏美术等系列）。在为已有系列设计新角色、修改角色立绘或卡面、生成或调整图片、审查画面是否符合系列风格时使用。Use when creating, revising or reviewing character art or game art that must match one of the owner's ArtArchive series styles.
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   source: ArtArchive
 ---
 
