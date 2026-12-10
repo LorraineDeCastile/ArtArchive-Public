@@ -238,3 +238,73 @@ class LibraryAcceptance(unittest.TestCase):
         self.assertEqual(library.classify('修改稿.png',(),'最终成品'),'人工修改')
         self.assertEqual(library.classify('普通.png',()),'待确认')
         self.assertFalse(library.inventory([],{},[history.Record('key','s','src',1,'','user','这条指令不能成为文件名','','','创作指令','')]))
+
+
+class LightweightMode(unittest.TestCase):
+    """A computer in lightweight mode reads no large original by itself; each computer keeps its own choice."""
+    def test_each_computer_keeps_its_own_choice(self):
+        import os
+        from unittest.mock import patch
+        from desktop.store import Store,LIGHT_FILE
+        with TemporaryDirectory() as home,TemporaryDirectory() as other:
+            with patch.dict(os.environ,{'ARTARCHIVE_SYSTEM_DISK':'1'}):
+                laptop=Store(Path(home))
+                self.assertTrue(laptop.light,'on by itself where the launcher had to use the system disk')
+                self.assertTrue(laptop.skips(LIGHT_FILE+1));self.assertFalse(laptop.skips(LIGHT_FILE))
+                laptop.set_light(False)
+                self.assertFalse(Store(Path(home)).light,'the owner turned it off there: remembered, not asked again')
+                self.assertFalse(laptop.skips(10*LIGHT_FILE))
+            with patch.dict(os.environ,{'ARTARCHIVE_SYSTEM_DISK':''}):
+                desk=Store(Path(other))
+                self.assertFalse(desk.light,'a computer with its own data disk is not changed')
+                self.assertNotIn('light',desk.pref())
+                desk.set_light(True)
+                self.assertTrue(Store(Path(other)).light)
+                self.assertEqual(Store(Path(other)).limit,64*1024**2,'the cache limit is its own setting')
+
+    def test_cache_limit_holds_for_files_written_beside_the_index(self):
+        from desktop.store import Store
+        with TemporaryDirectory() as home:
+            store=Store(Path(home));store.set_limit(8)
+            for index in range(5):(store.cache/f'style-thumb-{index}.jpg').write_bytes(bytes(3*1024**2))
+            self.assertGreater(store.usage(),8*1024**2)
+            self.assertLessEqual(Store(Path(home)).usage(),8*1024**2)
+
+    def test_nothing_reads_large_originals_by_itself(self):
+        from threading import Event
+        from desktop.export_monitor import ExportMonitor
+        from desktop.library_desk import LibraryDesk
+        from desktop.file_browser import FileBrowser
+        from desktop.store import LIGHT_FILE
+        prefs={}
+        store=SimpleNamespace(light=True,pref=lambda:prefs,skips=lambda size:store.light and size>LIGHT_FILE)
+        said=[]
+        # PNG export reads every source file in full: paused until the owner resumes it on this computer.
+        exports=SimpleNamespace(app=SimpleNamespace(store=store),stop=Event(),status=SimpleNamespace(set=said.append))
+        ExportMonitor.follow(exports)
+        self.assertTrue(exports.paused);self.assertEqual(said[-1],'PNG 自动导出已暂停（轻量模式）')
+        prefs['pause_png']=False;ExportMonitor.follow(exports)
+        self.assertFalse(exports.paused,'the owner resumed it here: that choice wins')
+        prefs.clear();store.light=False;ExportMonitor.follow(exports)
+        self.assertFalse(exports.paused);self.assertEqual(said[-1],'PNG 自动导出')
+        # The daily check of every original is left to the other computers.
+        store.light=True
+        desk=SimpleNamespace(check_job=None,stop_checks=Event(),app=SimpleNamespace(store=store,snapshot={'owner':'o'}),check_note='')
+        LibraryDesk.start_checks(desk)
+        self.assertIsNone(desk.check_job);self.assertIn('轻量模式',desk.check_note)
+        # Thumbnails: a large file is not fetched for its thumbnail, a small one still is.
+        big=SimpleNamespace(fingerprint='big',ext='.psd',stamp=1,size=LIGHT_FILE+1)
+        desk=SimpleNamespace(cache={},failed={},jobs={},app=SimpleNamespace(store=store),root_path=None,profile_id='p')
+        self.assertIsNone(LibraryDesk.get_preview(desk,big))
+        self.assertEqual((desk.jobs,desk.failed),({},{'big':'轻量模式：大型文件不自动读取'}))
+        row=SimpleNamespace(folder=False,ext='.psd',rel='a.psd',size=LIGHT_FILE+1,stamp=1)
+        files=SimpleNamespace(app=SimpleNamespace(store=store),cache={},jobs={},root=Path('.'))
+        self.assertIsNone(FileBrowser.thumbnail(files,row));self.assertEqual(files.jobs,{})
+        store.light=False
+        desk.failed.clear();started=[]
+        from unittest.mock import patch
+        import desktop.library_desk as module
+        with patch.object(module.POOL,'submit',side_effect=lambda *a,**k:started.append(a) or 'job'):
+            LibraryDesk.get_preview(desk,big)
+        self.assertEqual((len(started),list(desk.jobs)),(1,['big']),'outside lightweight mode nothing changes')
+

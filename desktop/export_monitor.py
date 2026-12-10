@@ -19,8 +19,8 @@ class ExportMonitor:
         self.errors=[]
         self.last={}
         self.owner=None
-        self.paused=app.store.pref().get('pause_png',False)
-        self.status=tk.StringVar(value='PNG 自动导出已暂停' if self.paused else 'PNG 自动导出')
+        self.status=tk.StringVar()
+        self.follow()
         self.alarm=app.root.after(1200,self.start)
         app.root.bind('<Destroy>',self.closed,add='+')
 
@@ -35,6 +35,13 @@ class ExportMonitor:
         self.errors=[];self.last={}
         self.cache={};self.index=[]
         self.status.set('PNG 自动导出')
+
+    def follow(self):
+        """Exporting reads every source file in full, so lightweight mode pauses it until the owner resumes it."""
+        chosen=self.app.store.pref().get('pause_png')
+        self.paused=self.app.store.light if chosen is None else chosen
+        if self.paused:self.stop.set()
+        self.status.set(('PNG 自动导出已暂停（轻量模式）' if chosen is None else 'PNG 自动导出已暂停') if self.paused else 'PNG 自动导出')
 
     def later(self,delay):
         if self.alarm:self.app.root.after_cancel(self.alarm)

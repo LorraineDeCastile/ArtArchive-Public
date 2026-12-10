@@ -493,6 +493,20 @@ class Studio:
             if launcher.is_file():
                 self.button(bar,'选择本机磁盘',lambda:subprocess.Popen([launcher,'--storage']))
             self.label(self.body,str(self.store.cache),10,theme.p.muted).pack(anchor='w')
+        bar=self.row(self.body)
+        def light():
+            if self.busy:return
+            self.store.set_light(not self.store.light)
+            self.exports.follow();self.exports.later(1);self.contributions.request()
+            self.draw()
+            self.status.set('已开启轻量模式' if self.store.light else '已关闭轻量模式')
+        self.button(bar,'关闭轻量模式' if self.store.light else '开启轻量模式',light)
+        self.label(bar,'轻量模式已开启' if self.store.light else '轻量模式未开启',10,theme.p.accent if self.store.light else theme.p.muted).pack(side='left',padx=8)
+        tk.Label(self.body,bg=theme.p.bg,fg=theme.p.muted,font=('Microsoft YaHei UI',10),anchor='w',justify='left',wraplength=820,
+                 text='轻量模式下，这台电脑不会自己成批读取大型 PSD 和原件：暂停 PNG 自动导出和每日原件核对，创作记录显示其他电脑整理的结果，'
+                             '超过 48 MiB 的文件不自动生成缩略图。你主动打开的文件照常读取。每台电脑各自记住这项设置。'
+                             +('这台电脑没有其他本机磁盘，程序和缓存放在系统盘（已确认）。' if os.getenv('ARTARCHIVE_SYSTEM_DISK')=='1' else '')
+                 ).pack(anchor='w')
         self.label(self.body,'账户与更新',14,theme.p.accent).pack(anchor='w',pady=(18,3))
         bar=self.row(self.body)
         self.button(bar,'检查更新',self.check_update)

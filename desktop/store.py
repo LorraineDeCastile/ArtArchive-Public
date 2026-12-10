@@ -47,6 +47,9 @@ def encode(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode()
 
 
+LIGHT_FILE = 48 * 1024 ** 2      # lightweight mode: nothing larger is read until the owner opens it
+
+
 class Store:
     def __init__(self, root, *, cache=None):
         self.root = Path(root)
@@ -54,6 +57,10 @@ class Store:
         self.workspace = self.cache.parent if cache else self.root
         self.root.mkdir(parents=True, exist_ok=True)
         self.limit = int(self.pref().get('limit', 64)) * 1024**2
+        # Lightweight mode belongs to this computer. Where the launcher had to use the system disk it is on
+        # until the owner chooses otherwise; everywhere else it is off until the owner turns it on.
+        choice = self.pref().get('light')
+        self.light = os.environ.get('ARTARCHIVE_SYSTEM_DISK') == '1' if choice is None else bool(choice)
         self.cache.mkdir(parents=True, exist_ok=True)
         legacy = self.root / 'cache'
         migrated = self.cache / '.profile-migrated'
@@ -67,6 +74,7 @@ class Store:
         for folder in (self.root, self.cache):
             for tmp in folder.glob('.aa-*'):
                 tmp.unlink(missing_ok=True)
+        self.trim(0)                     # thumbnails written since the last start count towards the limit too
 
     def pref(self):
         try:
@@ -80,6 +88,14 @@ class Store:
     def set_pref(self, key, value):
         # Small per-device choices that must survive cache cleaning; older versions keep keys they do not know.
         atomic(self.root/'settings.json', encode(dict(self.pref(), **{key: value})))
+
+    def set_light(self, on):
+        self.set_pref('light', bool(on))
+        self.light = bool(on)
+
+    def skips(self, size):
+        """Lightweight mode leaves a large original alone until the owner opens it."""
+        return self.light and size > LIGHT_FILE
 
     def set_limit(self, mib):
         if mib not in (8, 16, 32, 64, 128, 256):

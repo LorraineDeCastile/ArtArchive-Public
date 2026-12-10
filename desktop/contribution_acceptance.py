@@ -334,6 +334,7 @@ class Hands:
     def set(self,text):self.text=text
 
 class PrefStore(MemoryStore):
+    light=False
     def pref(self):return self.data.get('pref',{})
 
 class MonitorFlow(Sessions,unittest.TestCase):
@@ -367,5 +368,35 @@ class MonitorFlow(Sessions,unittest.TestCase):
             self.assertIsNone(watch.document(role))
             self.assertNotIn('武松的披风请按我的标注调整',json.dumps(collect.saved(self.root,WATER),ensure_ascii=False))
             watch.pool.shutdown(wait=True)
+
+    def test_lightweight_computer_shows_the_record_without_reading_sessions_or_sources(self):
+        from unittest import mock
+        from desktop import contribution_monitor as monitor
+        home=Path(self.tmp.name)/'home';sessions=home/'.codex/sessions';sessions.mkdir(parents=True)
+        self.local=sessions
+        self.session(SID,[message('武松的披风请按我的标注调整，保留虎皮纹理',image())])
+        cloud=type('Cloud',(),dict(session=dict(owner='owner')))()
+        def app(store,hands):return type('App',(),dict(root=hands,status=hands,cloud=cloud,online=True,paused=False,snapshot={},store=store))()
+        role=WATER+'/014 武松'
+        with mock.patch.object(Path,'home',return_value=home),mock.patch.object(monitor.drive,'locate',return_value=self.root):
+            desk=monitor.ContributionMonitor(app(PrefStore(),Hands()))
+            desk.start();desk.future.result(timeout=60);desk.poll();desk.pool.shutdown(wait=True)
+            written=sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file())
+            # The laptop: same archive, lightweight mode. Reading a session, scanning the archive or opening the
+            # current work would fail the test.
+            store=PrefStore();store.light=True;hands=Hands()
+            refuse=AssertionError('lightweight mode must not read this')
+            with mock.patch.object(monitor.contribution_sources,'discover',side_effect=refuse), \
+                 mock.patch.object(monitor.contribution_auto,'run',side_effect=refuse), \
+                 mock.patch.object(monitor.library,'scan',side_effect=refuse), \
+                 mock.patch.object(monitor.contributions,'process',side_effect=refuse), \
+                 mock.patch.object(monitor.collect,'refresh',side_effect=refuse), \
+                 mock.patch.object(monitor.contributions.platform,'node',return_value='laptop'):
+                laptop=monitor.ContributionMonitor(app(store,hands))
+                laptop.start();laptop.future.result(timeout=60);laptop.poll();laptop.pool.shutdown(wait=True)
+            self.assertEqual([r['instruction'] for r in laptop.docs[role]['records']],['武松的披风请按我的标注调整，保留虎皮纹理'])
+            self.assertEqual(hands.text,'轻量模式 · 显示其他电脑整理的创作记录（1 个角色）')
+            self.assertEqual(written,sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()),
+                             'the lightweight computer writes nothing to the archive')
 
 if __name__=='__main__':unittest.main()

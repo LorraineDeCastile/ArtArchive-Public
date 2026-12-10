@@ -235,6 +235,7 @@ class FileBrowser:
 
     def thumbnail(self,e):
         if e.folder or (e.ext not in files.library.PREVIEW and e.ext not in files.VIDEOS):return None
+        if self.app.store.skips(e.size):return None        # lightweight mode: a large file keeps its icon
         key=(e.rel,e.size,e.stamp)
         if key in self.cache:
             self.cache.move_to_end(key);return self.cache[key]

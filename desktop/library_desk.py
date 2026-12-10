@@ -172,6 +172,9 @@ class LibraryDesk(ArtistDesk):
 
     def start_checks(self):
         if self.check_job or not self.app.snapshot.get('owner') or self.stop_checks.is_set():return
+        if self.app.store.light:
+            # The daily check reads every original in full; in lightweight mode the other computers do it.
+            self.check_note='轻量模式：这台电脑不自动核对原件，由其他电脑完成';return
         dirty=self.changed_paths.copy()
         self.check_job=POOL.submit(auto_archive.reconcile,self.app.cloud,self.root_path,self.assets[:],
                                    self.app.snapshot,self.stop_checks,self.check_messages.put,dirty)
@@ -384,6 +387,8 @@ class LibraryDesk(ArtistDesk):
         if k in self.cache:
             self.cache.move_to_end(k);return self.cache[k]
         if k in self.failed or k in self.jobs or a.ext not in library.PREVIEW:return None
+        if a.stamp and self.app.store.skips(a.size):
+            self.failed[k]='轻量模式：大型文件不自动读取';return None
         store=self.app.store;root=self.root_path
         cache_key='studio-thumb-v2-'+self.profile_id+'-'+k
         def load():

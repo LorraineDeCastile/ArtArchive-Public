@@ -35,6 +35,12 @@ class ContributionMonitor:
         def work():
             root=drive.locate()
             if not root:return {},'pCloud Drive 尚未挂载',[],None
+            if store.light:
+                # Lightweight mode reads no session and no source file: it shows what the other computers recorded.
+                links,taken=contributions.index(root,owner)
+                roles={link['role'] for link in links if link['adapter']=='codex' and link['role']}
+                docs={role:doc for role in sorted(roles) if (doc:=contributions.latest(root,role,owner,taken.get(role,())))}
+                return docs,'',[],(roles,taken)
             catalog=history.Catalog(snapshot)
             sources=contribution_sources.discover(root,store.get('contribution-extra-sources-'+contributions.owner_key(owner),[]))
             made=[]
@@ -94,7 +100,8 @@ class ContributionMonitor:
                 self.docs.update(docs)
                 pending=len(contribution_auto.pending(self.app.store,self.owner))
                 auto=(f'自动关联 {len(made)} 个新会话（'+'、'.join(dict.fromkeys(r.split('/')[-1] for _,r in made))+'）· ' if made else '')
-                self.status=auto+f'人工贡献已核对 {len(docs)} 个角色'+(f' · {pending} 个会话待确认角色' if pending else '')+(' · '+self.note if self.note else '')
+                self.status=(f'轻量模式 · 显示其他电脑整理的创作记录（{len(docs)} 个角色）' if self.app.store.light else
+                             auto+f'人工贡献已核对 {len(docs)} 个角色'+(f' · {pending} 个会话待确认角色' if pending else '')+(' · '+self.note if self.note else ''))
                 if docs or made:self.app.status.set(self.status)
             except Exception as error:
                 self.note=str(error);self.app.status.set('人工贡献检查需重试 · '+self.note[:120])

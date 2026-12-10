@@ -11,6 +11,25 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
+// Which disk holds the program, from facts alone, so the rules can be tested without a computer of each kind
+// (LauncherTest.cs). The system disk holds the program only on a computer that has no other local disk at
+// all, and only after its owner agreed once on that computer.
+static class DiskRules {
+    internal const long SystemFirst=2L*1024*1024*1024, SystemAgain=512L*1024*1024;
+
+    // The order in which the disks with room are tried: the owner's choice, the one used before, the roomiest.
+    internal static string[] Order(string[] usable,string preferred,string previous) {
+        return new[]{preferred,previous}.Concat(usable).Distinct().Where(usable.Contains).ToArray();
+    }
+
+    // "none": this computer has another local disk, so never. "full": too little room. "ask": not agreed yet. "use".
+    internal static string SystemDisk(bool otherDisks,bool agreed,long free) {
+        if(otherDisks) return "none";
+        if(free<(agreed ? SystemAgain : SystemFirst)) return "full";
+        return agreed ? "use" : "ask";
+    }
+}
+
 class Portable {
     const string Relative = @"ArtArchiveData\ArtArchive";
     const string Software = "08_软件程序", Components = "程序运行组件", Versions = "历史软件版本";
@@ -88,17 +107,21 @@ class Portable {
         } finally {if(File.Exists(tmp)) File.Delete(tmp);}
     }
 
-    static long FreeBytes(DriveInfo drive,string archive) {
+    // A local fixed NTFS disk: not the archive's own volume, a pCloud volume, a network or a removable drive.
+    static bool LocalDisk(DriveInfo drive,string archive) {
         try {
-            if(archive!=null && string.Equals(Path.GetPathRoot(archive),drive.Name,StringComparison.OrdinalIgnoreCase))
-                return 0;
-            if(!drive.IsReady || drive.DriveType!=DriveType.Fixed ||
-               !string.Equals(drive.DriveFormat,"NTFS",StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(drive.VolumeLabel,"pCloud Drive",StringComparison.OrdinalIgnoreCase))
-                return 0;
-            return drive.AvailableFreeSpace;
-        } catch(IOException) {return 0;}
-          catch(UnauthorizedAccessException) {return 0;}
+            return !(archive!=null && string.Equals(Path.GetPathRoot(archive),drive.Name,StringComparison.OrdinalIgnoreCase))
+                && drive.IsReady && drive.DriveType==DriveType.Fixed
+                && string.Equals(drive.DriveFormat,"NTFS",StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(drive.VolumeLabel,"pCloud Drive",StringComparison.OrdinalIgnoreCase);
+        } catch(IOException) {return false;}
+          catch(UnauthorizedAccessException) {return false;}
+    }
+
+    static long FreeBytes(DriveInfo drive,string archive) {
+        try { return LocalDisk(drive,archive) ? drive.AvailableFreeSpace : 0; }
+        catch(IOException) {return 0;}
+        catch(UnauthorizedAccessException) {return 0;}
     }
 
     static string[] EligibleDrives(string archive) {
@@ -132,13 +155,18 @@ class Portable {
         }
     }
 
-    // Program files, caches and temporary files never go to the system disk: the roomiest local fixed disk
-    // is chosen once and remembered. With no such disk the launcher stops and says so.
-    static string RuntimeRoot(string archive) {
+    // The owner's agreement to the system disk is remembered beside the launcher (see DiskRules).
+    static readonly string SystemConsent=Path.Combine(Local,"system-disk.txt");
+
+    static string Amount(long bytes) {return (bytes/1073741824.0).ToString("0.0")+" GiB";}
+
+    // Program files, caches and temporary files go to the roomiest local fixed disk other than the system
+    // disk, chosen once and remembered. Nothing moves to the system disk while such a disk exists.
+    static string RuntimeRoot(string archive,bool quiet) {
         var drives=EligibleDrives(archive).Where(d=>d!=SystemDrive).ToArray();
         string preferred=ReadDrive(PreferredDrive), previous=ReadDrive(AutoDrive);
         if(string.Equals(previous,Path.GetPathRoot(Local),StringComparison.OrdinalIgnoreCase)) previous="";
-        foreach(var drive in new[]{preferred,previous}.Concat(drives).Distinct().Where(drives.Contains)) {
+        foreach(var drive in DiskRules.Order(drives,preferred,previous)) {
             string path;
             try { path=PrivateRuntime(drive); }
             catch(IOException) {continue;}
@@ -147,7 +175,39 @@ class Portable {
             catch(IOException) {} catch(UnauthorizedAccessException) {}
             return path;
         }
-        throw new IOException("ArtArchive 需要一个至少有 1 GiB 可用空间的本机非系统磁盘（NTFS 固定磁盘，不含 pCloud 虚拟盘、网络盘和移动磁盘）。目前没有符合条件的磁盘，已停止，不会改用系统盘（"+SystemDrive.TrimEnd('\\')+"）。");
+        string name=SystemDrive.TrimEnd('\\');
+        bool others=DriveInfo.GetDrives().Any(d=>d.Name.ToUpperInvariant()!=SystemDrive && LocalDisk(d,archive));
+        bool agreed=ReadDrive(SystemConsent)==SystemDrive;
+        long free=0;
+        try {free=new DriveInfo(SystemDrive).AvailableFreeSpace;}
+        catch(IOException) {} catch(UnauthorizedAccessException) {}
+        switch(DiskRules.SystemDisk(others,agreed,free)) {
+            case "none":
+                throw new IOException("这台电脑的本机非系统磁盘可用空间不足 1 GiB，或无法写入。已停止，不会改用系统盘（"+name+"）。请清理该磁盘后重新打开。");
+            case "full":
+                throw new IOException("这台电脑只有系统盘 "+name+"，现在只剩 "+Amount(free)+"。ArtArchive 至少需要 "
+                    +Amount(agreed ? DiskRules.SystemAgain : DiskRules.SystemFirst)+" 才能运行，请清出一些空间后重新打开。");
+            case "ask":
+                if(quiet) throw new IOException("这台电脑只有系统盘 "+name+"，需要本人确认一次才能使用。请直接打开 ArtArchive。");
+                string gone=preferred!="" ? preferred : previous;
+                if(MessageBox.Show((gone!="" ? "之前使用的 "+gone.TrimEnd('\\')+" 现在找不到。" : "")
+                        +"这台电脑没有其他本机磁盘，只有系统盘 "+name+"（可用 "+Amount(free)+"）。\n\n"
+                        +"允许 ArtArchive 把程序和缓存放在 "+name+" 吗？\n\n"
+                        +"· 以轻量模式运行：不会自己成批读取大型 PSD 和原始作品。\n"
+                        +"· 本机缓存有容量上限（默认 64 MiB，可在「设置」中调整），程序只保留当前版本。\n"
+                        +"· 只需确认这一次，这台电脑会记住；其他电脑的设置不受影响。",
+                        "ArtArchive",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)
+                    throw new IOException("没有确认使用系统盘，已停止。下次打开时可以重新选择。");
+                // An answer that cannot be written is asked for again next time; this start goes on.
+                try {SaveDrive(SystemConsent,SystemDrive);Log("system disk agreed "+name);}
+                catch(IOException) {} catch(UnauthorizedAccessException) {}
+                break;
+        }
+        return LocalDirectory(Local);
+    }
+
+    static bool OnSystemDisk(string path) {
+        return string.Equals(Path.GetPathRoot(path),SystemDrive,StringComparison.OrdinalIgnoreCase);
     }
 
     static void SelectStorage(string archive) {
@@ -155,8 +215,16 @@ class Portable {
         using(var form=new Form()) {
             form.Text="ArtArchive · 本机运行和缓存位置";form.Width=440;form.Height=160;
             var box=new ComboBox {Dock=DockStyle.Top,DropDownStyle=ComboBoxStyle.DropDownList};
+            var drives=EligibleDrives(archive).Where(d=>d!=SystemDrive).ToArray();
+#if !PREVIEW
+            if(drives.Length==0) {
+                MessageBox.Show("这台电脑没有可用的本机非系统磁盘，ArtArchive 使用系统盘（"+SystemDrive.TrimEnd('\\')
+                    +"）。新增本机磁盘后，可以在这里改选。","ArtArchive");
+                return;
+            }
+#endif
             box.Items.Add(automatic);
-            box.Items.AddRange(EligibleDrives(archive).Where(d=>d!=SystemDrive).ToArray());
+            box.Items.AddRange(drives);
             box.SelectedItem=ReadDrive(PreferredDrive);
             if(box.SelectedIndex<0) box.SelectedIndex=0;
             var ok=new Button {Text="保存，下次启动时生效",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};
@@ -467,7 +535,8 @@ class Portable {
             if(root==null && !localBundle)
                 throw new IOException("未找到此 ArtArchive 档案库。请先登录 pCloud Drive，等待软件目录可用，再重新打开。");
             string software=localBundle ? Path.GetDirectoryName(Self) : Path.Combine(root,Software);
-            string runtimeRoot=RuntimeRoot(root);
+            stage="choose-disk";
+            string runtimeRoot=RuntimeRoot(root,quiet);
             if(name=="创建桌面快捷方式") {
                 stage="create-shortcut";
                 Shortcut(software);Log("shortcut ready");
@@ -483,6 +552,9 @@ class Portable {
             var start=PrepareStart(app,root,version,LocalDirectory(Path.Combine(runtimeRoot,"runtime")));
             if(runtimeRoot==Local) start.EnvironmentVariables.Remove("ARTARCHIVE_RUNTIME_ROOT");
             else start.EnvironmentVariables["ARTARCHIVE_RUNTIME_ROOT"]=runtimeRoot;
+            // On the system disk the client starts in lightweight mode unless the owner chose otherwise there.
+            if(OnSystemDisk(runtimeRoot)) start.EnvironmentVariables["ARTARCHIVE_SYSTEM_DISK"]="1";
+            else start.EnvironmentVariables.Remove("ARTARCHIVE_SYSTEM_DISK");
             stage="start-client";
             if(args.Length==2 && (args[0]=="--drive-check" || (localBundle && args[0]=="--smoke-test"))) {
                 var report=Path.GetFullPath(args[1]);
@@ -492,7 +564,7 @@ class Portable {
             }
             using(var p=Process.Start(start)){Log("started "+version+" from "+(localBundle ? "local bundle" : Path.GetPathRoot(root)));}
             if(!localBundle) {
-                TrimComponents(runtimeRoot,version,3);
+                TrimComponents(runtimeRoot,version,OnSystemDisk(runtimeRoot) ? 1 : 3);
                 if(runtimeRoot!=Local) TrimComponents(Local,version,0);
             }
             return 0;
