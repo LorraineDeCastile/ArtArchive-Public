@@ -289,6 +289,12 @@ class StyleDesk:
 
     def read(self, series):
         """Everything the pages show, read in one go off the interface thread."""
+        try:
+            taken = collect.absorb(self.archive, series)  # norms a series kept in a library of its own, taken in once
+            if taken and not self.real:
+                collect.refresh(self.archive, self.app.cloud.session['owner'], series)
+        except (ValueError, OSError):
+            taken = {}                                    # the page opens all the same; the next check tries again
         text = model.current_style(self.archive, series)
         doc = collect.saved(self.archive, series)
         chosen = model.exemplars(self.archive, series)
@@ -302,7 +308,7 @@ class StyleDesk:
             pack = json.loads((newest / 'pack.json').read_bytes())
             if not findings or findings['pack'] != pack.get('created_at'):
                 state.update(pack=newest, comments=len(pack['comments']), works=len(pack['works']), pairs=pack['pairs'])
-        return dict(series=series, text=text if text is not None else model.template(series).decode('utf-8'), doc=doc,
+        return dict(series=series, taken=taken, text=text if text is not None else model.template(series).decode('utf-8'), doc=doc,
                     exemplars=chosen, suggested=[] if chosen else model.suggested_exemplars(self.archive, series),
                     versions=model.style_versions(self.archive, series), findings=findings, state=state,
                     edited=text is not None and model.unsaved_edit(self.archive, series),
@@ -327,6 +333,8 @@ class StyleDesk:
         self.choose()
         self.bible.open('home')
         note = '；检测到您直接修改过 style.md，下次保存时会先保留这份内容' if value['edited'] else ''
+        for name, count in value.get('taken', {}).items():
+            note += f'；{name} 原有的规范已并入共用风格库（新增 {count} 项，重复的未再加入，原文件夹未改动）'
         where = '（只读取真实档案，所有记录保存在预览目录）' if self.real else ''
         if self.doc:
             counts = self.doc['counts']

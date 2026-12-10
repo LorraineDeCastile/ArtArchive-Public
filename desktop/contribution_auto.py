@@ -6,8 +6,9 @@ stay with that role, a role that is only compared to (参考、像…一样) sta
 talk ends the part. A session is linked by itself to every Water Margin or Three Kingdoms role that has a part
 with pictures and one folder; linked sessions keep being read, so a role that turns up later is added. What
 each role receives from the session is decided by the same rules in contribution_sources.scan. Only a role
-that cannot be placed (several folders, or another series) waits for the owner. Nothing is copied, moved or
-deleted, and no authorship is claimed here.
+that cannot be placed (several folders, or another series) waits for the owner. An art request whose role
+cannot be told is kept as it is (loose): filed nowhere, not asked about, and still there when a later rule can
+place it. Nothing is copied, moved or deleted, and no authorship is claimed here.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -18,6 +19,7 @@ from desktop.local import linked
 
 FORMAT = 3                      # 3: follows the role being made through the session, part by part
 BUDGET = 300 * 1024**2          # session bytes read per check, so the first run never blocks for long
+LOOSE = 60                      # unplaced art requests remembered per session; the originals stay whole either way
 FILING = re.compile('文件夹|目录|云端|归档|备份|角色编号|手绘记录|创作记录')
 
 
@@ -54,7 +56,8 @@ def read(path, sid, catalog, cached=None, stop=lambda: False):
     """Follow the role being made through the owner's requests. Continues where the last read stopped.
 
     names: requests that name a role as the one being made; shown: roles whose part carries a picture;
-    first / picture: a role's first such request and the newest picture of its part, for the owner's eyes.
+    first / picture: a role's first such request and the newest picture of its part, for the owner's eyes;
+    loose: art requests made while no single role was in hand, kept where they are.
     """
     path = Path(path)
     if any(linked(p) for p in (path, *path.parents)):
@@ -66,6 +69,7 @@ def read(path, sid, catalog, cached=None, stop=lambda: False):
     kept = cached if resume else {}
     names, shown, first, picture = (dict(kept.get(key, {})) for key in ('names', 'shown', 'first', 'picture'))
     noise = kept.get('noise', 0)
+    loose = list(kept.get('loose', []))
     current = kept.get('current')
     offset = kept.get('offset', 0)
     people = sorted({(project, name) for project, name, _ in catalog.roles.values() if name})
@@ -131,11 +135,16 @@ def read(path, sid, catalog, cached=None, stop=lambda: False):
                     if current and now in making:
                         names[current] = names.get(current, 0) + 1
                         first.setdefault(current, ' '.join(text.split())[:90])
+                if not current and (named or seen or curation.VISUAL.search(text)) and len(loose) < LOOSE:
+                    # Art, but whose it is cannot be told (no role named, or several at once): kept, not guessed.
+                    loose.append(dict(offset=position, text=' '.join(text.split())[:90], picture=bool(seen),
+                                      names=sorted(project + '/' + name for project, name in named)))
             if seen and current:
                 shown[current] = True           # the newest picture of a role's part stands for it when she is asked
                 picture[current] = seen
     return dict(format=FORMAT, offset=offset, tail=_tail(path, offset), size=before.st_size, stamp=before.st_mtime_ns,
-                names=names, shown=shown, first=first, picture=picture, noise=noise, current=current)
+                names=names, shown=shown, first=first, picture=picture, noise=noise, current=current,
+                loose=loose)
 
 
 def decide(state, allowed):
@@ -204,6 +213,11 @@ def run(root, owner, rows, catalog, store, stop=lambda: False, budget=BUDGET):
             notes[sid] = open_names[:4]
     store.set(key(owner), dict(states=states, notes=notes, ignored=ignored))
     return made
+
+
+def unplaced(store, owner):
+    """How many art requests are kept without a role, in the sessions this computer has read."""
+    return sum(len(state.get('loose', [])) for state in store.get(key(owner), {}).get('states', {}).values())
 
 
 def pending(store, owner):

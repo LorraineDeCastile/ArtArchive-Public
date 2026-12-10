@@ -59,9 +59,7 @@ def confirm_dialog(desk):
     win.bind('<MouseWheel>',lambda e:canvas.yview_scroll(-int(e.delta/120)*2,'units'))
     left=[0];win.photos=[]
     def count():
-        if app.store.light:
-            note.configure(text='这台电脑是轻量模式，不整理会话；创作记录显示其他电脑整理好的结果。')
-        elif left[0]:
+        if left[0]:
             note.configure(text=f'{left[0]} 个美术会话无法判断属于哪个角色，请点一下归入的角色。其余会话已在后台自动关联和整理，不需要处理。')
         else:
             note.configure(text='没有需要你确认的会话。\n这台电脑上新的美术会话会在后台自动关联到角色并整理；与美术无关的会话不会出现在这里。')
@@ -74,7 +72,6 @@ def confirm_dialog(desk):
             app.contributions.request()
             app.status.set('已归入 '+role.split('/')[-1]+' · 正在后台整理')
     def load():
-        if app.store.light:return []
         rows=sources.discover(root,app.store.get('contribution-extra-sources-'+contributions.owner_key(owner),[]))
         cards=contribution_auto.waiting(app.store,owner,root,history.Catalog(app.snapshot),rows)
         for card in cards:
@@ -124,9 +121,9 @@ def session_dialog(desk):
     bar=ttk.Frame(win,padding=12);bar.pack(fill='x')
     ttk.Label(bar,text='归入角色').pack(side='left')
     ttk.Combobox(bar,textvariable=role,values=options,state='readonly',width=40).pack(side='left',padx=8)
-    light=app.store.light
-    ttk.Label(win,text=('这台电脑是轻量模式：不自动关联、也不整理会话，创作记录显示其他电脑整理好的结果。' if light else
-                        '平时不需要打开这里：美术会话在后台自动关联，无法判断角色的会出现在「待确认会话」里。')+HERE
+    loose=contribution_auto.unplaced(app.store,app.cloud.session['owner'])
+    ttk.Label(win,text='平时不需要打开这里：美术会话在后台自动关联，无法判断角色的会出现在「待确认会话」里。'
+                       +(f'另有 {loose} 段看不出属于哪个角色的创作内容已原样保留，暂不归档，也不需要处理。' if loose else '')+HERE
                        +'「还没有指定角色」的会话：选中它，在上方选择角色，再点「关联并自动整理」。',wraplength=860).pack(anchor='w',padx=12)
     ttk.Label(win,text='也可以在下面粘贴会话 ID（可留空）：').pack(anchor='w',padx=12,pady=(8,0))
     ids=tk.Text(win,height=3,wrap='word',bg=theme.p.field,fg=theme.p.text,insertbackground=theme.p.text,bd=0)
@@ -208,8 +205,7 @@ def session_dialog(desk):
     ttk.Button(buttons,text='选择 JSONL…',command=choose).pack(side='left')
     ttk.Button(buttons,text='按需完整备份',command=full_backup).pack(side='left',padx=8)
     ttk.Button(buttons,text='取消自动关联',command=undo).pack(side='left')
-    ttk.Checkbutton(buttons,text='这台电脑自动关联新会话'+('（轻量模式下不运行）' if light else ''),variable=automatic,command=switch,
-                    state='disabled' if light else 'normal').pack(side='left',padx=12)
+    ttk.Checkbutton(buttons,text='这台电脑自动关联新会话',variable=automatic,command=switch).pack(side='left',padx=12)
     ttk.Button(buttons,text='关联并自动整理',command=save).pack(side='right')
     # The footer is placed first so the list, not the buttons, gives way on a small screen.
     ttk.Label(win,text='图像语义采用判断尚需视觉模块。当前仅自动确认能以同画布像素证明的变化；外部 AI 传输关闭。',

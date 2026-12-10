@@ -288,6 +288,10 @@ def decide(root, series, rule_id, **change):
         rules[rule_id] = entry
     else:
         rules.pop(rule_id, None)
+    return keep_decisions(root, series, rules)
+
+
+def keep_decisions(root, series, rules):
     data = json.dumps(dict(schema=SCHEMA, series=series, rules=rules), ensure_ascii=False, indent=1,
                       sort_keys=True).encode('utf-8')
     base = model.library(root, series)

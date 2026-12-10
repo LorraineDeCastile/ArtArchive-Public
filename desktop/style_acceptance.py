@@ -49,6 +49,68 @@ class StyleStorageAcceptance(unittest.TestCase):
         self.assertEqual(sorted(w['path'].split('/')[1] for w in model.suggested_exemplars(self.root, '水浒写实版')), ['三国', '水浒写实版'])
         self.assertEqual(model.suggested_exemplars(self.root, '卡牌系列'), [])
 
+    def old_library(self, series='三国'):
+        """A library the series kept for itself before it shared one, as an earlier version wrote it."""
+        from desktop.style import bible, rules
+        old = self.root / storage.STYLE_ROOT / series; (old / 'roles').mkdir(parents=True)
+        text = rules.replace_section(model.template(series).decode('utf-8'), 'face',
+                                     '- 五官立体，眼神带出性格（依据：001 关羽 · 2026-11-01；本人确认）\n- 胡须要有分量，不画成一片')
+        (old / model.STYLE).write_text(rules.replace_section(text, 'brushwork', '金属要有磨损。'), encoding='utf-8')
+        dump = lambda name, doc: (old / name).write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
+        dump(rules.CONFIRMED, dict(schema=rules.CONFIRMED_SCHEMA, series=series, messages=['m1', 'm2']))
+        dump(bible.DECISIONS, dict(schema=bible.SCHEMA, series=series, rules={
+            'brushwork.brush': dict(status='accepted', statement='笔触要看得见'), 'depth.mist': dict(status='rejected'),
+            'face.skin': dict(status='accepted', statement='三国的说法')}))
+        picture = self.root / drive.ROLES / series / '001 关羽/关羽 定稿.png'; picture.write_bytes(b'\x89PNG guan yu')
+        rel = picture.relative_to(self.root).as_posix()
+        dump(model.EXEMPLARS, dict(schema=model.EXEMPLAR_SCHEMA, series=series, items=[
+            dict(path=rel, sha256=storage.file_hash(picture), bytes=picture.stat().st_size, note='三国代表作'),
+            dict(path=f'{drive.ROLES}/{series}/001 关羽/已不存在.png', sha256='0' * 64, bytes=1, note='')]))
+        (old / 'roles/001 关羽.md').write_text('# 001 关羽\n\n本人已填写', encoding='utf-8')
+        return old, rel
+
+    def test_norms_of_the_library_a_series_kept_for_itself_are_taken_into_the_shared_one_once(self):
+        from desktop.style import bible, collect, rules
+        water = '水浒写实版'
+        old, rel = self.old_library()
+        before = {p.relative_to(old).as_posix(): p.read_bytes() for p in old.rglob('*') if p.is_file()}
+        model.ensure_library(self.root, water)
+        rules.save_section(self.root, water, 'face', '- 五官立体、眼神带出性格。（依据：024 武松 · 2026-10-01；已核实采用）')
+        rules.set_confirmed(self.root, water, 'm1')
+        bible.decide(self.root, water, 'face.skin', statement='皮肤不磨皮')
+        mine = f'{drive.ROLES}/水浒写实版/001 宋江/定稿.png'
+        model.set_exemplars(self.root, water, [mine])
+        self.assertEqual(collect.absorb(self.root, water), {'三国': 6})
+        parts = rules.sections(model.current_style(self.root, water))
+        self.assertEqual(parts['face'].splitlines(), ['- 五官立体、眼神带出性格。（依据：024 武松 · 2026-10-01；已核实采用）', '- 胡须要有分量，不画成一片'],
+                         'the same rule in other words of punctuation or with other evidence is not added twice')
+        self.assertEqual((parts['brushwork'], parts['depth']), ('金属要有磨损。', rules.PENDING))
+        self.assertEqual(rules.confirmed(self.root, water), {'m1', 'm2'})
+        self.assertEqual(bible.decisions(self.root, water), {'face.skin': dict(statement='皮肤不磨皮'),
+                                                              'brushwork.brush': dict(status='accepted', statement='笔触要看得见')},
+                         'the shared library keeps its own; a refusal is not carried over')
+        self.assertEqual([(i['path'], i['note']) for i in model.exemplars(self.root, water)], [(mine, ''), (rel, '三国代表作')])
+        dossier = model.role_dossier(self.root, '三国/001 关羽')
+        self.assertEqual((dossier.parent.parent.name, dossier.read_text(encoding='utf-8')), (water, '# 001 关羽\n\n本人已填写'))
+        self.assertEqual({p.relative_to(old).as_posix(): p.read_bytes() for p in old.rglob('*') if p.is_file()}, before,
+                         'the old folder is only read')
+        self.assertEqual(collect.merged(self.root, water)['三国']['rules'], 2)
+        # Once: what she removes from the shared library afterwards stays removed, and nothing is doubled.
+        rules.save_section(self.root, water, 'brushwork', '')
+        self.assertEqual(collect.absorb(self.root, water), {})
+        self.assertEqual(rules.sections(model.current_style(self.root, water))['brushwork'], rules.PENDING)
+        self.assertEqual(len(model.exemplars(self.root, water)), 2)
+
+    def test_a_shared_library_without_chosen_exemplars_keeps_suggesting_and_a_dossier_is_found_without_the_merge(self):
+        from desktop.style import collect
+        water = '水浒写实版'
+        old, rel = self.old_library()
+        self.assertEqual(model.role_dossier(self.root, '三国/001 关羽').read_text(encoding='utf-8'), '# 001 关羽\n\n本人已填写',
+                         'her dossier is used even before anything was merged')
+        self.assertEqual(collect.absorb(self.root, water), {'三国': 7})       # 3 rule lines, 2 confirmations, 2 decisions
+        self.assertEqual(model.exemplars(self.root, water), [], 'three picks of one series do not replace the automatic choice for both')
+        self.assertEqual(sorted(w['path'].split('/')[1] for w in model.suggested_exemplars(self.root, water)), ['三国', '水浒写实版'])
+
     def test_template_has_unified_language_and_variable_parts(self):
         text = model.template('水浒写实版').decode()
         for _, title in model.DIMENSIONS:self.assertIn(title, text)

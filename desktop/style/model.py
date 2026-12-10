@@ -159,6 +159,11 @@ def set_exemplars(root, series, relatives, notes=None):
         seen.add(rel)
         items.append(dict(path=rel, sha256=storage.file_hash(path), bytes=path.stat().st_size,
                           note=str(notes.get(rel, ''))[:500]))
+    return keep_exemplars(root, series, items)
+
+
+def keep_exemplars(root, series, items):
+    """Store the list of representative works as given (path, hash, size, note); no file is read."""
     if len(items) > MAX_EXEMPLARS:
         raise ValueError('代表作数量过多')
     doc = dict(schema=EXEMPLAR_SCHEMA, series=series,
@@ -251,6 +256,10 @@ def role_dossier(root, role):
     path = storage.support_path(root, parts)
     if path.exists():
         return path
+    if home(root, series) != series:           # the dossier this series kept while it had a library of its own
+        kept = storage.read_document(root, [storage.STYLE_ROOT, series, 'roles', folder + '.md'])
+        if kept is not None:
+            return storage.write_once(root, parts, kept)
     from desktop.library import role_folder
     from desktop.roster import ROSTER
     name, number = role_folder(folder)

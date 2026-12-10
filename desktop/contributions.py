@@ -162,26 +162,36 @@ def combined(docs,refused=()):
                                 unverified=sum(r['check']['status']!='pixel-confirmed' for r in rows),stored_images=len(images),
                                 candidate_messages=sum(d.get('statistics',{}).get('candidate_messages',0) for d in read)))
 
+CHECK='png-first/1'             # what the pixel check is measured against; a change has every role checked once more
+
 def latest(root,role,owner,refused=()):
     """The role's record as all computers together know it (see combined)."""
     return combined(versions(root,role,owner),refused)
 
-def current_work(root,assets,role):
+LIGHT_NOTE='这台电脑是轻量模式，不读取 PSD 源稿；这件作品导出 PNG 后自动核对'
+
+def current_file(assets,role,light=False):
+    """Which file stands for the role's current work, from the index alone: (asset or None, what is recorded).
+
+    The exported PNG is the work as it is shown, so it is what the session pictures are compared with, on
+    every computer alike. A PSD is read only for a role that has no PNG yet, and never in lightweight mode.
+    """
     project,folder=role.split('/')
     name=library.role_folder(folder)[0]
     same=[a for a in assets if (a.project,a.role)==(project,name) and a.path and a.stamp]
     cover=next(iter(library.role_covers(same)),None)
     if cover is None:return None,dict(reason='当前作品未索引',files=[])
-    pairs,_=library.related_files(cover,same)
-    candidates=[cover,*pairs]
-    source=next((a for a in candidates if a.ext in ('.psd','.psb')),None)
-    all_sources=[a for a in same if a.ext in ('.psd','.psb')]
-    if source is None and len(all_sources)==1:source=all_sources[0]
-    if source is None and all_sources:
-        return None,dict(reason='多个源稿与展示封面缺少唯一对应，当前版本待确定',files=[])
-    source=source or cover
-    source_pairs,_=library.related_files(source,same)
-    candidates=list({a.key:a for a in [source,*source_pairs]}.values())
+    if cover.ext in library.LAYERED:                 # no PNG stands for it yet
+        sources=[a for a in same if a.ext in library.LAYERED]
+        if len(sources)>1:return None,dict(reason='多个源稿与展示封面缺少唯一对应，当前版本待确定',files=[])
+        if light:return None,dict(reason=LIGHT_NOTE,files=[])
+    return cover,dict(path=cover.path,basis='当前源稿全尺寸合成图' if cover.ext in library.LAYERED else '当前 PNG',
+                      files=[dict(path=cover.path,bytes=cover.size,stamp=cover.stamp)])
+
+def current_work(root,assets,role,light=False):
+    """The role's current work, read in full: (picture or None, what is recorded about it)."""
+    source,meta=current_file(assets,role,light)
+    if source is None:return None,meta
     path=library.safe_file(root,source.path)
     before=path.stat()
     with path.open('rb') as f:sha=file_digest(f,'sha256').hexdigest()
@@ -189,17 +199,7 @@ def current_work(root,assets,role):
     if path.stat().st_mtime_ns!=before.st_mtime_ns or path.stat().st_size!=before.st_size:
         raise ValueError('当前作品正在变化，稍后自动重试')
     item=dict(image=image.convert('RGBA'),profile=analysis.digest(image.info.get('icc_profile',b'')),hash=sha)
-    png_check=[]
-    for png in (a for a in candidates if a.ext=='.png' and a is not source):
-        paired_path=library.safe_file(root,png.path);before_png=paired_path.stat()
-        paired,_=library.preview(png,root,None)
-        consistent=(paired.size==image.size and analysis.pixels(paired.convert('RGBA'))==analysis.pixels(item['image']))
-        with paired_path.open('rb') as stream:png_hash=file_digest(stream,'sha256').hexdigest()
-        if paired_path.stat().st_mtime_ns!=before_png.st_mtime_ns:raise ValueError('PNG 核对时发生变化')
-        png_check.append(dict(path=png.path,sha256=png_hash,full_canvas_pixels_match=consistent))
-    return item,dict(path=source.path,sha256=sha,width=image.width,height=image.height,
-                     png_check=png_check,basis='当前源稿全尺寸合成图' if source.ext in ('.psd','.psb') else '当前 PNG',
-                     files=[dict(path=a.path,bytes=a.size,stamp=a.stamp) for a in candidates])
+    return item,dict(meta,sha256=sha,width=image.width,height=image.height,png_check=[])
 
 def save_image(root,base,item):
     # Reuse pCloud originals first, including images referenced by several edits.
@@ -212,7 +212,7 @@ def save_image(root,base,item):
 def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False,refused=()):
     project,folder=role.split('/');person=(project,library.role_folder(folder)[0])
     base=archive_base(root,role,owner)
-    current,current_meta=current_work(root,assets,role)
+    light=bool(getattr(store,'light',False))
     all_messages=[];source_states=[];excluded={};missing=[]
     for sid,paths in source_rows.items():
         if not paths:missing.append(sid);continue
@@ -229,7 +229,10 @@ def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False,r
             all_messages.extend(data['messages'])
             source_states.append(dict(session=sid,source_name=Path(path).name,offset=data['offset'],tail=data['tail'],stamp=data['stamp']))
             for reason,count in data['excluded'].items():excluded[reason]=excluded.get(reason,0)+count
-    stamp=analysis.digest(packed([source_states,current_meta,sorted(source_rows)]))
+    # What this check depends on, known from the index without opening the work: the sessions as read, and
+    # which file is the current work with its size and time. Only a change of these has the work read again.
+    listed=current_file(assets,role,light)[1]
+    stamp=analysis.digest(packed([CHECK,source_states,listed,sorted(source_rows)]))
     # Each computer answers for what it can read itself. Comparing with another computer's document, which
     # was read from other sessions, made two computers rewrite the record in turns without end.
     stored=versions(root,role,owner)
@@ -237,8 +240,9 @@ def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False,r
     if mine and mine.get('input_signature')==stamp:
         return combined(stored,refused),drive.resolve(root,[*base,'versions',analysis.digest(packed(mine))+'.json'],reading=True)
     if not source_states:
-        # None of the role's sessions is held here: this computer has nothing to add and writes nothing.
-        return combined(stored,refused) or unread(owner,role,stamp,current_meta,missing),None
+        # None of the role's sessions is held here: this computer has nothing to add, reads no work and writes nothing.
+        return combined(stored,refused) or unread(owner,role,stamp,listed,missing),None
+    current,current_meta=current_work(root,assets,role,light)
     all_messages.sort(key=lambda m:(m['time'],m['line']))
     records,images,duplicates=analysis.analyze(all_messages,current,stop)
     # Chat windows can share literal directives and the same image bytes.

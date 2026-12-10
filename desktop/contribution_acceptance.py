@@ -277,6 +277,22 @@ class AutomaticLinks(Sessions,unittest.TestCase):
         self.assertEqual(made,[(FOURTH,WATER+'/006 林冲')],'another role made later in that window is still filed')
         self.assertEqual(auto.pending(self.store,'owner'),{})
 
+    def test_art_whose_role_cannot_be_told_is_kept_and_neither_filed_nor_asked_about(self):
+        events=[message('把盔甲的金属质感画得更旧一些，保留磨损',image()),                # no role named
+                message('武松和林冲的站姿都调整一下，重心放低',image('red')),              # two at once: whose part is it?
+                message('ArtArchive 软件今天打不开'),message('好的')]                    # not art: not kept at all
+        row=self.session(SID,events)
+        self.assertEqual(auto.run(self.root,'owner',[row],self.catalog,self.store),[])
+        state=self.store.get(auto.key('owner'))['states'][SID]
+        self.assertEqual([(part['text'],part['picture'],[n.split('/')[1] for n in part['names']]) for part in state['loose']],
+                         [('把盔甲的金属质感画得更旧一些，保留磨损',True,[]),('武松和林冲的站姿都调整一下，重心放低',True,['林冲','武松'])])
+        self.assertEqual((auto.unplaced(self.store,'owner'),auto.pending(self.store,'owner'),contributions.links(self.root,'owner')),(2,{},[]),
+                         'kept as it is: no link is guessed and she is not asked')
+        # The session goes on with one role: that part is filed, what could not be placed stays kept.
+        row=self.session(SID,[*events,message('接着做武松，披风请按我的标注调整，保留虎皮纹理',image('blue'))])
+        self.assertEqual(auto.run(self.root,'owner',[row],self.catalog,self.store),[(SID,WATER+'/014 武松')])
+        self.assertEqual(auto.unplaced(self.store,'owner'),2)
+
     def test_what_an_earlier_version_kept_waiting_is_judged_again(self):
         row=self.session(SID,[message('武松的披风再往右飘一点，保留虎皮纹理')])
         stat=Path(row['paths'][0]).stat()
@@ -358,6 +374,27 @@ class SeveralComputers(Sessions,unittest.TestCase):
             self.assertEqual((seen['records'],written),(doc['records'],None))
             self.assertEqual(self.on('office',{SID:row['paths']})[1],path)
         self.assertEqual(self.stored(),[path],'one version, however often the two look')
+
+    def test_the_work_is_read_only_when_something_changed_and_only_where_a_session_is_held(self):
+        from unittest import mock
+        folder=self.root/'04_角色创作档案'/ROLE/'1.psd';folder.mkdir(parents=True)
+        current=folder/'001蔡文姬.png';current.write_bytes(image(change=True))
+        row=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image()),
+                              message('我改了一版衣袖边缘，请保留我画过的位置',image(change=True),'2026-11-13T09:00:00Z')])
+        assets=lambda:library.inventory(library.scan(self.root,[])[0],{},[])
+        doc,path=self.on('office',{SID:row['paths']},assets())
+        self.assertEqual(doc['statistics']['effective'],1)
+        with mock.patch.object(contributions,'current_work',side_effect=AssertionError('nothing changed: the work is not read')):
+            for _ in range(2):self.assertEqual(self.on('office',{SID:row['paths']},assets())[1],path)
+            # The computer that holds none of the role's sessions has nothing to check the work for.
+            seen,written=self.on('home',{SID:[]},assets())
+            self.assertEqual((seen['statistics']['effective'],written),(1,None))
+        current.write_bytes(image('blue'))                    # painted on: read again, once
+        with mock.patch.object(contributions,'current_work',wraps=contributions.current_work) as read:
+            again,second=self.on('office',{SID:row['paths']},assets())
+            self.on('office',{SID:row['paths']},assets())
+        self.assertEqual((read.call_count,again['current']['sha256'],again['statistics']['effective']),(1,analysis.digest(image('blue')),0))
+        self.assertNotEqual(second,path)
 
     def test_the_empty_versions_an_earlier_release_left_no_longer_hide_or_restart_anything(self):
         from unittest import mock
@@ -462,7 +499,8 @@ class MonitorFlow(Sessions,unittest.TestCase):
         hands=Hands();cloud=type('Cloud',(),dict(session=dict(owner='owner')))()
         known=dict(projects=[dict(id='p',name='三国志')],characters=[dict(id='c',project_id='p',name='蔡文姬',code='001',aliases=[])])
         app=type('App',(),dict(root=hands,status=hands,cloud=cloud,online=True,paused=False,snapshot=known,store=PrefStore()))()
-        with mock.patch.object(Path,'home',return_value=home),mock.patch.object(monitor.drive,'locate',return_value=self.root):
+        with mock.patch.object(Path,'home',return_value=home),mock.patch.object(monitor.drive,'locate',return_value=self.root), \
+             mock.patch.object(monitor.library,'scan',wraps=library.scan) as listed:
             watch=monitor.ContributionMonitor(app)
             watch.start();watch.future.result(timeout=60);watch.poll()
             role=WATER+'/014 武松'
@@ -483,8 +521,12 @@ class MonitorFlow(Sessions,unittest.TestCase):
             # Switched off on this computer: a later session is left for the owner.
             app.store.data['pref']=dict(auto_link='off')
             self.session(THIRD,[message('林冲的枪缨请按我的标注调整，保留红色',image())])
+            (self.root/'04_角色创作档案'/role/'014 武松.png').write_bytes(image())
             watch.start();watch.future.result(timeout=60);watch.poll()
             self.assertEqual({d['session'] for d in contributions.links(self.root,'owner')},{SID})
+            watch.start();watch.future.result(timeout=60);watch.poll()
+            self.assertEqual([len(call.args[1]) for call in listed.call_args_list],[0,0,1],
+                             'the archive listing is kept between checks, so a file that did not change is not opened again')
             # The automatic link was wrong: taken back, it leaves the role's record and the style library by itself.
             contributions.dismiss(self.root,'owner',SID,role)
             watch.start();watch.future.result(timeout=60);watch.poll()
@@ -492,35 +534,53 @@ class MonitorFlow(Sessions,unittest.TestCase):
             self.assertNotIn('武松的披风请按我的标注调整',json.dumps(collect.saved(self.root,WATER),ensure_ascii=False))
             watch.pool.shutdown(wait=True)
 
-    def test_lightweight_computer_shows_the_record_without_reading_sessions_or_sources(self):
+    def test_a_lightweight_computer_files_its_sessions_like_any_other_and_reads_no_psd(self):
         from unittest import mock
         from desktop import contribution_monitor as monitor
         home=Path(self.tmp.name)/'home';sessions=home/'.codex/sessions';sessions.mkdir(parents=True)
         self.local=sessions
-        self.session(SID,[message('武松的披风请按我的标注调整，保留虎皮纹理',image())])
+        wu=WATER+'/014 武松';lin=WATER+'/006 林冲'
+        folder=self.root/'04_角色创作档案'/wu/'1.psd';folder.mkdir()
+        (folder/'014 武松.psd').write_bytes(b'8BPS a working file nobody opens');(folder/'014 武松.png').write_bytes(image(change=True))
+        (self.root/'04_角色创作档案'/lin/'006 林冲.psd').write_bytes(b'8BPS no PNG exported yet')
+        self.session(SID,[message('武松的披风边缘，请调整颜色并保留结构',image()),
+                          message('我改了一版披风边缘，请保留我画过的位置',image(change=True),'2026-11-13T09:00:00Z')])
+        self.session(OTHER,[message('林冲的盔甲请按我的标注调整，保留磨损',image())])
+        # A session another computer holds and linked: only its copy on the Drive can be seen from here.
+        self.local=self.root/'02_Codex原始记录';self.local.mkdir()
+        self.session(THIRD,[message('武松的戒刀请按我的标注调整，保留缺口',image('red'))])
+        contributions.link(self.root,'owner',THIRD,wu)
         cloud=type('Cloud',(),dict(session=dict(owner='owner')))()
-        def app(store,hands):return type('App',(),dict(root=hands,status=hands,cloud=cloud,online=True,paused=False,snapshot={},store=store))()
-        role=WATER+'/014 武松'
+        def check(light,device):
+            store=PrefStore();store.light=light;hands=Hands();opened=[];real=library.preview
+            def preview(asset,*rest,**more):
+                if asset.ext in library.LAYERED:opened.append(asset.name)
+                return real(asset,*rest,**more)
+            app=type('App',(),dict(root=hands,status=hands,cloud=cloud,online=True,paused=False,snapshot={},store=store))()
+            with mock.patch.object(monitor.library,'preview',preview),mock.patch.object(monitor.contributions.platform,'node',return_value=device):
+                watch=monitor.ContributionMonitor(app)
+                watch.start();watch.future.result(timeout=60);watch.poll();watch.pool.shutdown(wait=True)
+            return watch,hands.text,opened
         with mock.patch.object(Path,'home',return_value=home),mock.patch.object(monitor.drive,'locate',return_value=self.root):
-            desk=monitor.ContributionMonitor(app(PrefStore(),Hands()))
-            desk.start();desk.future.result(timeout=60);desk.poll();desk.pool.shutdown(wait=True)
-            written=sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file())
-            # The laptop: same archive, lightweight mode. Reading a session, scanning the archive or opening the
-            # current work would fail the test.
-            store=PrefStore();store.light=True;hands=Hands()
-            refuse=AssertionError('lightweight mode must not read this')
-            with mock.patch.object(monitor.contribution_sources,'discover',side_effect=refuse), \
-                 mock.patch.object(monitor.contribution_auto,'run',side_effect=refuse), \
-                 mock.patch.object(monitor.library,'scan',side_effect=refuse), \
-                 mock.patch.object(monitor.contributions,'process',side_effect=refuse), \
-                 mock.patch.object(monitor.collect,'refresh',side_effect=refuse), \
-                 mock.patch.object(monitor.contributions.platform,'node',return_value='laptop'):
-                laptop=monitor.ContributionMonitor(app(store,hands))
-                laptop.start();laptop.future.result(timeout=60);laptop.poll();laptop.pool.shutdown(wait=True)
-            self.assertEqual([r['instruction'] for r in laptop.docs[role]['records']],['武松的披风请按我的标注调整，保留虎皮纹理'])
-            self.assertEqual(hands.text,'轻量模式 · 显示其他电脑整理的创作记录（1 个角色）')
-            self.assertEqual(written,sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()),
-                             'the lightweight computer writes nothing to the archive')
+            laptop,said,opened=check(True,'laptop')
+            # Recognised and filed exactly as on the other computers: no "lightweight" way of doing it.
+            self.assertIn('会话自动归入 2 个角色（014 武松、006 林冲）',said)
+            self.assertNotIn('显示其他电脑整理',said)
+            self.assertEqual({(d['session'],d['role']) for d in contributions.links(self.root,'owner') if d.get('auto')},{(SID,wu),(OTHER,lin)})
+            doc=laptop.docs[wu]
+            self.assertEqual((doc['current']['basis'],doc['current']['sha256'],doc['statistics']['effective']),
+                             ('当前 PNG',analysis.digest(image(change=True)),1),'the exported PNG is what the work is checked against')
+            self.assertEqual([f['path'].rsplit('/',1)[-1] for f in doc['current']['files']],['014 武松.png'])
+            self.assertEqual(opened,[],'no PSD is read on a lightweight computer')
+            self.assertEqual(laptop.docs[lin]['current'],dict(reason=contributions.LIGHT_NOTE,files=[]))
+            self.assertEqual((laptop.docs[lin]['statistics']['effective'],len(laptop.docs[lin]['records'])),(0,1),'kept, and claimed only once it can be checked')
+            self.assertEqual(([s['session'] for s in doc['sources']],doc['missing_sessions']),([SID],[THIRD]),
+                             'a copy held by another computer is not pulled through the Drive')
+            # An ordinary computer, same archive: the same PNG; a PSD is read only for the role that has no PNG.
+            desk,said,opened=check(False,'desk')
+            self.assertEqual((desk.docs[wu]['current']['basis'],desk.docs[wu]['current']['sha256']),('当前 PNG',doc['current']['sha256']))
+            self.assertEqual(opened,['006 林冲.psd'])
+            self.assertEqual(sorted(s['session'] for s in desk.docs[wu]['sources'] if s['device']=='desk'),[SID,THIRD])
 
 class SessionWindow(unittest.TestCase):
     """The session window says what each line is and what the owner can do with it on this computer."""

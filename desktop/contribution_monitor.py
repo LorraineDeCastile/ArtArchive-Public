@@ -1,4 +1,4 @@
-"""Per-device background checks of shared, explicitly selected contribution sources."""
+"""Background recognition, filing and checking of the art sessions each computer holds; the same on every computer."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from collections import defaultdict
@@ -12,6 +12,7 @@ class ContributionMonitor:
         self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='ArtContributions')
         self.future=None;self.stop=Event();self.docs={};self.owner=None;self.status='';self.note='';self.linked=[]
         self.pending=0;self.found=0              # art sessions waiting for the owner to name a role (shown; last counted)
+        self.rows=[]                             # the last listing of the archive, so an unchanged file is not opened again
         self.taken=None                          # role -> sessions whose link was taken back, as the last check found them
         self.alarm=app.root.after(3500,self.start)
         app.root.bind('<Destroy>',self.closed,add='+')
@@ -32,16 +33,10 @@ class ContributionMonitor:
         if not session or not app.online or app.paused:
             self.alarm=app.root.after(10000,self.start);return
         self.owner=session['owner'];owner=self.owner;self.stop=Event();stop=self.stop
-        snapshot=app.snapshot.copy();store=app.store
+        snapshot=app.snapshot.copy();store=app.store;prior=self.rows
         def work():
             root=drive.locate()
             if not root:return {},'pCloud Drive 尚未挂载',[],None
-            if store.light:
-                # Lightweight mode reads no session and no source file: it shows what the other computers recorded.
-                links,taken=contributions.index(root,owner)
-                roles={link['role'] for link in links if link['adapter']=='codex' and link['role']}
-                docs={role:doc for role in sorted(roles) if (doc:=contributions.latest(root,role,owner,taken.get(role,())))}
-                return docs,'',[],(roles,taken)
             catalog=history.Catalog(snapshot)
             sources=contribution_sources.discover(root,store.get('contribution-extra-sources-'+contributions.owner_key(owner),[]))
             made=[]
@@ -52,13 +47,16 @@ class ContributionMonitor:
             try:self.found=len(contribution_auto.waiting(store,owner,root,catalog,sources))
             except (OSError,ValueError):pass
             links,taken=contributions.index(root,owner)
-            found={r['id']:r['paths'] for r in sources}
+            # Every computer recognises and files sessions by the same rules. A lightweight computer only leaves
+            # alone what would be fetched in bulk through the Drive: copies of sessions that another computer holds.
+            own=lambda paths:[p for p in paths if root not in Path(p).parents] if store.light else paths
+            found={r['id']:own(r['paths']) for r in sources}
             roles=defaultdict(dict);waiting=0
             for link in links:
                 if link['adapter']!='codex' or not link['role']:waiting+=1;continue
                 roles[link['role']][link['session']]=found.get(link['session'],[])
             docs={};failures=[f'{waiting} 个会话等待角色或来源'] if waiting and not roles else []
-            if roles:rows,_=library.scan(root,[]);assets=library.inventory(rows,snapshot,[])
+            if roles:self.rows,_=library.scan(root,prior);assets=library.inventory(self.rows,snapshot,[])
             for role,sessions in roles.items():
                 if stop.is_set():break
                 try:
@@ -103,12 +101,11 @@ class ContributionMonitor:
                 if state:                        # a role without links is read afresh, so a link taken back is gone at once
                     roles,self.taken=state;self.docs={role:doc for role,doc in self.docs.items() if role in roles}
                 self.docs.update(docs)
-                pending=self.pending=0 if self.app.store.light else self.found
+                pending=self.pending=self.found
                 desk=getattr(self.app,'desk',None)
                 if hasattr(desk,'show_pending'):desk.show_pending(pending)
                 auto=(f'会话自动归入 {len(made)} 个角色（'+'、'.join(dict.fromkeys(r.split('/')[-1] for _,r in made))+'）· ' if made else '')
-                self.status=(f'轻量模式 · 显示其他电脑整理的创作记录（{len(docs)} 个角色）' if self.app.store.light else
-                             auto+f'人工贡献已核对 {len(docs)} 个角色'+(f' · {pending} 个会话待确认角色' if pending else '')+(' · '+self.note if self.note else ''))
+                self.status=auto+f'人工贡献已核对 {len(docs)} 个角色'+(f' · {pending} 个会话待确认角色' if pending else '')+(' · '+self.note if self.note else '')
                 if docs or made:self.app.status.set(self.status)
             except Exception as error:
                 self.note=str(error);self.app.status.set('人工贡献检查需重试 · '+self.note[:120])

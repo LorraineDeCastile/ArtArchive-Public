@@ -99,6 +99,10 @@ def set_confirmed(root, series, message, value=True):
     """Record or withdraw the owner's confirmation of one message; every state is versioned."""
     ids = confirmed(root, series)
     (ids.add if value else ids.discard)(message)
+    return keep_confirmed(root, series, ids)
+
+
+def keep_confirmed(root, series, ids):
     doc = dict(schema=CONFIRMED_SCHEMA, series=series, messages=sorted(ids))
     data = json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8')
     base = model.library(root, series)

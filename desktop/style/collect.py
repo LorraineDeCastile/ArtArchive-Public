@@ -6,10 +6,15 @@ owner's own messages; AI replies were never stored as instructions, so no AI out
 library through this path. A comment counts as verified
 when its pixel check confirmed the change was kept in the current work.
 """
+from datetime import datetime, timezone
 import json
+import re
 
 from desktop import contributions, drive
-from desktop.style import feedback, model, rules, storage
+from desktop.style import bible, feedback, model, rules, storage
+
+MERGED = 'merged.json'
+MERGED_SCHEMA = 'artarchive.style.merged/1'
 
 
 def entries(root, owner, series):
@@ -75,9 +80,125 @@ def latest_any(root, role):
     return contributions.combined(docs)
 
 
+def merged(root, series):
+    """{series: what was taken in} for the libraries already merged into this one."""
+    try:
+        data = storage.read_document(root, [*model.library(root, series), MERGED])
+        doc = json.loads(data) if data is not None else {}
+    except ValueError:                               # an unreadable note: merging again adds nothing twice
+        return {}
+    return doc.get('members', {}) if doc.get('schema') == MERGED_SCHEMA and doc.get('series') == series else {}
+
+
+def _same(line):
+    """What a rule line says, without its bullet, its evidence note, spaces and punctuation."""
+    text = re.sub(r'^\s*(?:[-*·•]|\d+[.、)])\s*', '', line).split('（依据：')[0]
+    return ''.join(ch for ch in text if ch.isalnum()).casefold()
+
+
+def absorb(root, series):
+    """Take in, once, what the other series of a shared library had settled in a library of their own.
+
+    Before Water Margin and Three Kingdoms shared a library each kept its own. The owner's norms in such a
+    library are added to the shared one: the rule lines of style.md, her confirmations, her decisions on rules
+    (what she refused stays behind) and the role dossiers; her chosen exemplars join a chosen list, they do not
+    replace the automatic one. Nothing is added twice, and where both libraries speak of the same thing the
+    shared one keeps its own. The old folder is only read and stays exactly as it is. Each series is taken in
+    once, so what the owner later removes from the shared library does not come back.
+    Returns {series: number of items added} for what was taken in now.
+    """
+    done, taken = merged(root, series), {}
+    for member in model.family(root, series)[1:]:
+        old = [storage.STYLE_ROOT, member]
+        try:
+            if member in done or not storage.support_path(root, old).is_dir():
+                continue
+        except ValueError:                           # a link or an unsafe name: not a library of hers
+            continue
+        model.ensure_library(root, series)
+        counts, whole = dict(rules=0, confirmed=0, decisions=0, dossiers=0, exemplars=0), True
+
+        def document(name, schema):
+            data = storage.read_document(root, [*old, name])
+            doc = json.loads(data) if data is not None else {}
+            return doc if doc.get('schema') == schema and doc.get('series') == member else {}
+        try:                                         # rule lines, dimension by dimension
+            data = storage.read_document(root, [*old, model.STYLE])
+            if data is not None:
+                text = start = model.current_style(root, series)
+                theirs, ours = rules.sections(data.decode('utf-8')), rules.sections(text)
+                for key, _ in model.DIMENSIONS:
+                    have = {_same(line) for line in ours[key].splitlines()}
+                    fresh = []
+                    for line in map(str.strip, theirs[key].splitlines()):
+                        if line and line != rules.PENDING and not line.startswith('#') and _same(line) not in have:
+                            have.add(_same(line))
+                            fresh.append(line)
+                    if fresh:
+                        text = rules.replace_section(text, key, '\n'.join(([] if ours[key] == rules.PENDING else [ours[key]]) + fresh))
+                        counts['rules'] += len(fresh)
+                if text != start:
+                    model.adopt_style(root, series, text)
+        except (ValueError, OSError):
+            whole = False
+        try:                                         # comments she confirmed as valid experience
+            ids = rules.confirmed(root, series)
+            fresh = {m for m in document(rules.CONFIRMED, rules.CONFIRMED_SCHEMA).get('messages', []) if isinstance(m, str)} - ids
+            if fresh:
+                rules.keep_confirmed(root, series, ids | fresh)
+                counts['confirmed'] = len(fresh)
+        except (ValueError, OSError):
+            whole = False
+        try:                                         # her decisions on rules; a refusal is not a norm to carry over
+            kept = bible.decisions(root, series)
+            fresh = {key: entry for key, entry in document(bible.DECISIONS, bible.SCHEMA).get('rules', {}).items()
+                     if key not in kept and isinstance(entry, dict) and entry.get('status') != 'rejected'}
+            if fresh:
+                bible.keep_decisions(root, series, {**kept, **fresh})
+                counts['decisions'] = len(fresh)
+        except (ValueError, OSError):
+            whole = False
+        try:                                         # role dossiers; one the shared library already has is kept
+            folder = storage.support_path(root, [*old, 'roles'])
+            for path in sorted(folder.glob('*.md')) if folder.is_dir() else []:
+                target = [*model.library(root, series), 'roles', path.name]
+                if drive.linked(path) or storage.support_path(root, target).exists():
+                    continue
+                data = storage.read_document(root, [*old, 'roles', path.name])
+                if data is not None:
+                    storage.write_once(root, target, data)
+                    counts['dossiers'] += 1
+        except (ValueError, OSError):
+            whole = False
+        try:                                         # chosen exemplars, by what is recorded: no picture is opened
+            chosen = model.exemplars(root, series)
+            have = {item['path'] for item in chosen}
+            fresh = [item for item in document(model.EXEMPLARS, model.EXEMPLAR_SCHEMA).get('items', [])
+                     if isinstance(item, dict) and isinstance(item.get('path'), str) and item['path'] not in have
+                     and item['path'].split('/')[0] in model.EXEMPLAR_AREAS
+                     and drive.resolve(root, item['path'].split('/'), reading=True).is_file()]
+            fresh = fresh[:max(0, model.MAX_EXEMPLARS - len(chosen))]
+            if chosen and fresh:
+                model.keep_exemplars(root, series, [*chosen, *fresh])
+                counts['exemplars'] = len(fresh)
+        except (ValueError, OSError):
+            whole = False
+        if not whole:
+            continue                                 # tried again next time; what was added is not added twice
+        done = {**done, member: dict(counts, at=datetime.now(timezone.utc).isoformat(timespec='seconds'))}
+        data = json.dumps(dict(schema=MERGED_SCHEMA, series=series, members=done), ensure_ascii=False, indent=1,
+                          sort_keys=True).encode('utf-8')
+        base = model.library(root, series)
+        storage.replace_current(root, [*base, MERGED], data,
+                                lambda blob: [*base, 'versions', 'merged', storage.digest(blob) + '.json'])
+        taken[member] = sum(counts.values())
+    return taken
+
+
 def refresh(root, owner, series):
     """Re-organize the series' comments and save the result; returns (document, skipped roles)."""
     model.ensure_library(root, series)
+    absorb(root, series)
     rows, verified, skipped = entries(root, owner, series)
     doc = feedback.organize(series, rows, verified, rules.confirmed(root, series))
     feedback.save(root, series, doc)
