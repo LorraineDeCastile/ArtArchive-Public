@@ -12,6 +12,7 @@ from desktop import drive,library,history,contribution_analysis as analysis,cont
 from desktop.cloud import SUPABASE,require_ok
 
 SCHEMA='artarchive-contributions/1'
+DISMISSED='artarchive-contributions-dismissed/1'
 
 def packed(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
 def owner_key(owner):return sha256(owner.encode()).hexdigest()[:20]
@@ -37,28 +38,44 @@ def immutable(root,parts,data):
     finally:Path(temp).unlink(missing_ok=True)
     return target
 
-def link(root,owner,sid,role='',adapter='codex',title=''):
+def link(root,owner,sid,role='',adapter='codex',title='',auto=False):
     if adapter not in ('codex','chatgpt-export'):raise ValueError('不支持此会话来源')
     if identifiers:=sources.identifiers(sid):
         if len(identifiers)!=1 or identifiers[0]!=sid.lower():raise ValueError('会话 ID 无效')
     else:raise ValueError('请输入完整会话 ID')
     if role and role not in drive.role_dirs(root):raise ValueError('请选择现有角色目录')
     doc=dict(schema=SCHEMA,owner=owner_key(owner),session=sid.lower(),role=role,adapter=adapter,title=title[:200])
+    if auto:doc['auto']=True
     data=packed(doc)
     immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
     return doc
 
-def links(root,owner):
+def dismiss(root,owner,sid,role):
+    """Take back an automatic link. The link file stays; this note makes every device ignore it."""
+    doc=dict(schema=DISMISSED,owner=owner_key(owner),session=sid.lower(),role=role)
+    data=packed(doc)
+    immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
+    return doc
+
+def _index(root,owner):
     folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True)
-    if not folder.is_dir():return []
-    result={}
+    chosen={};automatic={};refused=set()
+    if not folder.is_dir():return chosen,automatic,refused
     for path in folder.glob('*.json'):
         if sources.linked(path):continue
         doc=read_json(path)
-        if doc.get('schema')==SCHEMA and doc.get('owner')==owner_key(owner):
-            if sources.identifiers(doc.get('session',''))==[doc['session']]:
-                result[doc['session'],doc.get('role','')]=doc
-    return list(result.values())
+        if doc.get('owner')!=owner_key(owner) or sources.identifiers(doc.get('session',''))!=[doc['session']]:continue
+        if doc.get('schema')==DISMISSED:refused.add((doc['session'],doc.get('role','')))
+        elif doc.get('schema')==SCHEMA:(automatic if doc.get('auto') else chosen)[doc['session'],doc.get('role','')]=doc
+    return chosen,automatic,refused
+
+def links(root,owner):
+    """The owner's own choices always count; automatic links count until they are taken back."""
+    chosen,automatic,refused=_index(root,owner)
+    return list({**{k:v for k,v in automatic.items() if k not in refused},**chosen}.values())
+
+def dismissed(root,owner):
+    return _index(root,owner)[2]
 
 def archive_base(root,role,owner):
     if role not in drive.role_dirs(root):raise ValueError('角色目录不存在')
