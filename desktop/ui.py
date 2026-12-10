@@ -73,6 +73,8 @@ class Studio:
         root.after(500,self.refresh)
         root.after(60000,self.tick)
         root.after(150000,self.auto_update)
+        if not self.is_preview and self.store.pref().get('seen_version')!=VERSION:
+            root.after(2500,lambda:self.status.set('已更新到 '+VERSION+' · 点顶部「v'+VERSION+' 更新记录」查看这次的变化'))
 
     def label(self, parent, text, size=11, color=None):
         return tk.Label(parent,text=text,bg=parent.cget('bg'),fg=color or theme.p.text,font=('Microsoft YaHei UI',size),anchor='w')
@@ -172,6 +174,20 @@ class Studio:
             self.check_update(False)
         self.root.after(24*3600000,self.auto_update)
 
+    def show_notes(self):
+        # What changed in each version, in a few plain lines; also remembers that this version has been seen.
+        from desktop.release_notes import NOTES
+        if self.store.pref().get('seen_version')!=VERSION:self.store.set_pref('seen_version',VERSION)
+        win=tk.Toplevel(self.root);win.title('ArtArchive · 更新记录');win.geometry('760x560');win.configure(bg=theme.p.bg)
+        win.transient(self.root);win.bind('<Escape>',lambda _:win.destroy())
+        body=tk.Frame(win,bg=theme.p.bg,padx=28,pady=22);body.pack(fill='both',expand=True)
+        self.label(body,'更新记录',18).pack(anchor='w')
+        self.label(body,'当前版本 '+VERSION+'。需要回到上一个版本时，运行 pCloud「08_软件程序」中的「切换软件版本」。',10,theme.p.muted).pack(anchor='w',pady=(2,10))
+        for version,when,lines in NOTES:
+            self.label(body,version+'  ·  '+when+('  ·  当前' if version==VERSION else ''),13,theme.p.accent if version==VERSION else theme.p.text).pack(anchor='w',pady=(12,4))
+            for line in lines:
+                tk.Label(body,text='•  '+line,bg=theme.p.bg,fg=theme.p.text,anchor='w',justify='left',wraplength=690).pack(anchor='w',pady=1)
+        self.notes_window=win
     def sync_skills(self):
         # Keep the agent skills on this computer at the version shipped with the program; never blocks the window.
         try:

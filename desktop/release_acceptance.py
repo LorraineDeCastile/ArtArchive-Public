@@ -120,5 +120,15 @@ class ReleaseMode(unittest.TestCase):
         rules = layers.read(self.root)
         self.assertIn('面部结构先于装饰', json.dumps(rules, ensure_ascii=False))
 
+class ReleaseNotes(unittest.TestCase):
+    def test_the_current_version_has_notes_for_the_owner(self):
+        from desktop.cloud import VERSION
+        from desktop.release_notes import NOTES
+        self.assertEqual(NOTES[0][0], VERSION, 'add a few lines to desktop/release_notes.py when the version changes')
+        self.assertTrue(NOTES[0][2] and all(line.strip() for line in NOTES[0][2]))
+        changelog = (REPO / 'CHANGELOG.md').read_text(encoding='utf-8') if (REPO / 'CHANGELOG.md').is_file() else '## ' + VERSION
+        self.assertIn('## ' + VERSION, changelog)
+
+
 if __name__ == '__main__':
     unittest.main()

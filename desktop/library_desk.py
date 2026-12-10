@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from PIL import Image,ImageTk
 from threading import Event
+from desktop.cloud import VERSION
 from queue import SimpleQueue
 from app import backup_state
 from desktop import auto_archive
@@ -91,6 +92,7 @@ class LibraryDesk(ArtistDesk):
         mb.pack(side='left')
         btn(bar,'＋ 指定 Codex 会话',self.organize).pack(side='left',padx=4)
         btn(bar,'◈ 风格库',lambda:self.app.go('风格库')).pack(side='left',padx=4)
+        btn(bar,'v'+VERSION+' 更新记录',self.app.show_notes).pack(side='left',padx=4)
         if self.app.is_preview:label(bar,'PREVIEW 预览版 · 合成数据',theme.p.accent,9).pack(side='left',padx=10)
         self.app.theme_picker(bar).pack(side='right',padx=3)
         self.search=ttk.Entry(bar,textvariable=self.query,width=21,style='Studio.TEntry')

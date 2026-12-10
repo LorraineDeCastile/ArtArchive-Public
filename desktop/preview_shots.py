@@ -94,6 +94,13 @@ def main(out):
     pump(2.5)
     down(.2)
     shot('09-风格分析任务包', '生成风格分析任务包后：在 Codex 中打开文件夹并发送一句话，结果自动读回')
+    app.show_notes()
+    pump(1)
+    app.notes_window.geometry('760x560+200+80')
+    pump(.6)
+    shot('15-更新记录', '更新记录：软件内显示当前版本和每个版本的变化', app.notes_window)
+    app.notes_window.destroy()
+    pump(.4)
     desk.open_skills()
     pump(2.5)
     panel = desk.skill_panel
