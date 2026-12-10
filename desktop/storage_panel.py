@@ -102,8 +102,9 @@ class StoragePanel(tk.Toplevel):
                        lambda freed: self.refresh(f'已清理 {amount(freed)}。' if freed else '没有可以清理的缓存。'), '正在清理缓存…')
 
     def change(self):
-        launcher = workspace.record_folder() / 'ArtArchive Preview.exe' if os.environ.get('LOCALAPPDATA') else None
-        if launcher is None or not launcher.is_file():
+        launcher = Path(os.environ.get('ARTARCHIVE_PREVIEW_LAUNCHER') or '.')
+        if not launcher.is_file():
             return self.refresh('没有找到预览启动器，请从桌面的「ArtArchive Preview」快捷方式打开后再试。')
         subprocess.Popen([str(launcher), '--storage'])
         self.refresh('在弹出的窗口中选择磁盘。新位置在下次打开预览版时生效：预览版的配置和确认记录会一起搬过去，程序缓存会重新从 pCloud 取得。')
+

@@ -370,36 +370,34 @@ class Portable {
         } catch(IOException) {} catch(UnauthorizedAccessException) {}
     }
 
-    // First start from pCloud installs the launcher copy and the desktop shortcut for this Windows user.
-    // Later starts pick up a newer launcher only when its preview signature verifies; it takes effect next time.
-    static void Install(string channel) {
-        LocalDirectory(Local);
-        string bootstrap=Path.Combine(Local,Product+".exe"), source=Path.Combine(channel,Product+".exe");
-        bool installed=string.Equals(Self,bootstrap,StringComparison.OrdinalIgnoreCase);
-        if(File.Exists(source) && File.Exists(Path.Combine(channel,"launcher.info")) && (!File.Exists(bootstrap) || Hash(bootstrap)!=Hash(source))) {
-            long size;
-            string expected=Manifest(Path.Combine(channel,"launcher.info"),"launcher",LauncherDomain,4L*1024*1024,out size);
-            string tmp=Path.Combine(Local,Guid.NewGuid().ToString("N")+".tmp");
+    // The preview launcher runs in place from pCloud. It never copies itself, never creates shortcuts and
+    // never registers anything with Windows: the only program file it writes is the verified ArtArchive
+    // package, into the ArtArchive folder on the data disk. This computer remembers the identity of the
+    // publishing computer (the fingerprint of the public key built into the launcher); when a launcher with
+    // another identity appears in pCloud, the owner is asked before anything from it is used.
+    static string Identity() {
+        using(var reader=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream(KeyResource)))
+        using(var sha=SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(Encoding.ASCII.GetBytes(reader.ReadToEnd().Trim()))).Replace("-","").ToLowerInvariant();
+    }
+    static void Trust(string channel,bool quiet) {
+        string note=Path.Combine(Local,"trusted-publisher.txt"), mine=Identity(), known="";
+        try {if(File.Exists(note)) known=File.ReadAllText(note).Trim();} catch(IOException) {}
+        if(known==mine) return;
+        if(known!="") {
+            if(quiet) throw new InvalidDataException("预览版的发布电脑已更换，需要本人确认。");
+            string who="";
             try {
-                File.Copy(source,tmp);
-                if(new FileInfo(tmp).Length!=size || Hash(tmp)!=expected) throw new InvalidDataException("预览启动器校验不符，请等待云盘同步完成");
-                if(File.Exists(bootstrap)) {
-                    string old=Path.Combine(Local,Product+".old");
-                    if(File.Exists(old)) File.Delete(old);
-                    File.Move(bootstrap,old);
-                }
-                File.Move(tmp,bootstrap);
-            } finally {if(File.Exists(tmp)) File.Delete(tmp);}
+                var match=Regex.Match(File.ReadAllText(Path.Combine(channel,"publisher.json")),"\"computer\"\\s*:\\s*\"([^\"\\\\]{1,60})\"");
+                if(match.Success) who="（pCloud 记录的发布电脑："+match.Groups[1].Value+"）";
+            } catch(IOException) {}
+            if(MessageBox.Show("预览版的发布电脑已更换"+who+"。\n\n如果这是你本人刚刚在另一台电脑上接管发布，选择「是」继续。\n如果你没有更换过发布电脑，选择「否」，并检查 pCloud 账户安全。",
+                    Product,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+                throw new InvalidDataException("没有确认新的发布电脑，已停止。");
         }
-        if(!File.Exists(bootstrap)) return;
-        string dest=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Product+".lnk");
-        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-        dynamic link=shell.CreateShortcut(dest);
-        if(File.Exists(dest) && string.Equals((string)link.TargetPath,bootstrap,StringComparison.OrdinalIgnoreCase)) return;
-        if(File.Exists(dest)) throw new IOException("桌面已有其他目标的同名快捷方式，请先将它重命名。");
-        link.TargetPath=bootstrap;link.Arguments="";link.WorkingDirectory=Environment.SystemDirectory;link.IconLocation=bootstrap+",0";
-        link.Description="打开 pCloud 中最新的 ArtArchive 预览版（合成数据，与正式版隔离）";link.Save();
-        if(!installed) Log("shortcut ready");
+        LocalDirectory(Local);
+        File.WriteAllText(note,mine);
+        Log("trusted publisher "+mine.Substring(0,12));
     }
 
     [STAThread] static int Main(string[] args) {
@@ -413,11 +411,7 @@ class Portable {
             if(root==null && !localBundle)
                 throw new IOException("未找到此 ArtArchive 档案库。请先登录 pCloud Drive，等待软件目录可用，再重新打开预览版。");
             string channel=localBundle ? Path.GetDirectoryName(Self) : Path.Combine(root,Software,Channel);
-            if(!localBundle) {
-                stage="install-launcher";
-                try {Install(channel);}
-                catch(Exception ex) {Log("install skipped "+ex.GetType().Name);if(!File.Exists(Path.Combine(Local,Product+".exe"))) throw;}
-            }
+            if(!localBundle) {stage="confirm-publisher";Trust(channel,quiet);}
             stage="read-version";
             string pointer=Path.Combine(channel,Pointer);
             if(!File.Exists(pointer)) throw new IOException("pCloud 中还没有可用的预览版，请稍后再试。");
@@ -425,15 +419,7 @@ class Portable {
             if(!VersionName(version)) throw new InvalidDataException("版本号无效");
             stage="verify-signature";
             long size;
-            string expected;
-            try {expected=VerifiedHash(Path.Combine(channel,version),version,out size);}
-            catch(InvalidDataException) {
-                // Another authorised computer took over publishing: its launcher in pCloud carries the new identity.
-                string mine=Path.Combine(Local,Product+".exe"), theirs=Path.Combine(channel,Product+".exe");
-                if(!localBundle && string.Equals(Self,mine,StringComparison.OrdinalIgnoreCase) && File.Exists(theirs) && Hash(mine)!=Hash(theirs))
-                    throw new InvalidDataException("预览版的发布电脑已更换。请打开 pCloud 的「"+Software+"\\"+Channel+"」文件夹，双击一次 "+Product+".exe，确认使用新的发布电脑后即可继续。");
-                throw;
-            }
+            string expected=VerifiedHash(Path.Combine(channel,version),version,out size);
             stage="choose-disk";
             string runtimeRoot=PreviewRuntime(root,version,expected,size);
             stage="verify-cache";
@@ -448,6 +434,7 @@ class Portable {
             else start.EnvironmentVariables["ARTARCHIVE_PREVIEW_SOURCE"]=root;
             start.EnvironmentVariables["ARTARCHIVE_PREVIEW_BUILD"]=version;
             start.EnvironmentVariables["ARTARCHIVE_RUNTIME_ROOT"]=runtimeRoot;
+            start.EnvironmentVariables["ARTARCHIVE_PREVIEW_LAUNCHER"]=Self;
             stage="start-client";
             if(args.Length==2 && args[0]=="--preview-check") {
                 var report=Path.GetFullPath(args[1]);
