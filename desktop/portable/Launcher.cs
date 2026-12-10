@@ -16,7 +16,19 @@ class Portable {
     const string Software = "08_软件程序", Components = "程序运行组件", Versions = "历史软件版本";
     const string Library = "2e3bf3b1-1d74-476c-9e26-3f2552f325b1";
     static readonly string Self = Assembly.GetExecutingAssembly().Location;
+#if PREVIEW
+    // The preview channel: its own pCloud folder, pointer, signing identity, launcher folder and runtime folder.
+    // It never reads or writes the release pointer, the release launcher or the release runtime.
+    const string Channel = "预览版", Pointer = "preview.txt", Product = "ArtArchive Preview";
+    const string RuntimeFolder = "ArtArchive-Preview-Runtime", KeyResource = "PreviewPublicKey";
+    const string PayloadDomain = "ArtArchive preview v1\n", LauncherDomain = "ArtArchive preview launcher v1\n";
+    const string NamePattern = @"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,9}\z";
+    static readonly string Local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ArtArchive","PreviewLauncher");
+#else
+    const string RuntimeFolder = "ArtArchive-Public-Runtime", KeyResource = "PortablePublicKey", PayloadDomain = "";
+    const string NamePattern = @"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z";
     static readonly string Local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ArtArchive-Public","Launcher");
+#endif
 
     static bool Matches(string root) {
         try {
@@ -43,7 +55,7 @@ class Portable {
             return BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant();
     }
 
-    static bool VersionName(string v) {return Regex.IsMatch(v,@"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z");}
+    static bool VersionName(string v) {return Regex.IsMatch(v,NamePattern);}
 
     static string LocalDirectory(string path) {
         Directory.CreateDirectory(path);
@@ -99,7 +111,7 @@ class Portable {
         if(string.Equals(drive,Path.GetPathRoot(Local),StringComparison.OrdinalIgnoreCase)) return Local;
         using(var identity=WindowsIdentity.GetCurrent()) {
             var user=identity.User;
-            string path=Path.Combine(drive,"ArtArchive-Public-Runtime",user.Value);
+            string path=Path.Combine(drive,RuntimeFolder,user.Value);
             LocalDirectory(Path.GetDirectoryName(path));
             if(!Directory.Exists(path)) {
                 var acl=new DirectorySecurity();
@@ -158,14 +170,18 @@ class Portable {
 
     static string VerifiedHash(string dir,string version,out long size) {
         if(!VersionName(version)) throw new InvalidDataException("版本号无效");
-        var lines=File.ReadAllLines(Path.Combine(dir,"release.info"));
-        if(lines.Length!=4 || lines[0]!=version || !long.TryParse(lines[1],out size) || size<1 || size>160*1024*1024
+        return Manifest(Path.Combine(dir,"release.info"),version,PayloadDomain,160L*1024*1024,out size);
+    }
+
+    static string Manifest(string file,string first,string domain,long limit,out long size) {
+        var lines=File.ReadAllLines(file);
+        if(lines.Length!=4 || lines[0]!=first || !long.TryParse(lines[1],out size) || size<1 || size>limit
             || !Regex.IsMatch(lines[2],@"\A[a-f0-9]{64}\z")) throw new InvalidDataException("发布清单无效");
         using(var key=new RSACryptoServiceProvider()) using(var reader=new StreamReader(
-            Assembly.GetExecutingAssembly().GetManifestResourceStream("PortablePublicKey"))) {
+            Assembly.GetExecutingAssembly().GetManifestResourceStream(KeyResource))) {
             key.PersistKeyInCsp=false;
             key.FromXmlString(reader.ReadToEnd());
-            if(!key.VerifyData(Encoding.ASCII.GetBytes(string.Join("\n",lines.Take(3))+"\n"),"SHA256",Convert.FromBase64String(lines[3])))
+            if(!key.VerifyData(Encoding.ASCII.GetBytes(domain+string.Join("\n",lines.Take(3))+"\n"),"SHA256",Convert.FromBase64String(lines[3])))
                 throw new InvalidDataException("版本签名无效，请等待云盘同步完成后重试");
         }
         return lines[2];
@@ -173,7 +189,11 @@ class Portable {
 
     static string Cache(string software,string version,string runtimeRoot) {
         if(!VersionName(version)) throw new InvalidDataException("版本号无效");
+#if PREVIEW
+        string folder=Path.Combine(software,version);
+#else
         string folder=Path.Combine(software,Versions,version);
+#endif
         long size;
         string expected=VerifiedHash(folder,version,out size);
         string components=LocalDirectory(Path.Combine(LocalDirectory(runtimeRoot),"components"));
@@ -181,6 +201,10 @@ class Portable {
         string app=Path.Combine(cache,"ArtArchive.exe");
         if(File.Exists(app) && (File.GetAttributes(app)&FileAttributes.ReparsePoint)!=0)
             throw new IOException("缓存程序不可为链接");
+#if PREVIEW
+        // The marker fixes the program to the preview profile; without it the program must not start from here.
+        File.WriteAllText(Path.Combine(cache,"preview.json"),"{\"build\":\""+version+"\"}\n",Encoding.ASCII);
+#endif
         if(File.Exists(app) && new FileInfo(app).Length==size && Hash(app)==expected) return app;
         string temp=Path.Combine(cache,Guid.NewGuid().ToString("N")+".tmp");
         try {
@@ -201,20 +225,24 @@ class Portable {
                 .Where(path=>VersionName(Path.GetFileName(path)) && (File.GetAttributes(path)&FileAttributes.ReparsePoint)==0)
                 .OrderByDescending(path=>Path.GetFileName(path)==active)
                 .ThenByDescending(path=>new Version(Path.GetFileName(path))).ToArray();
+            // Version folders are only ever created by this launcher; "active" is kept, older ones go.
             foreach(var folder in folders.Skip(retain)) {
                 foreach(var cache in Directory.GetDirectories(folder)) {
                     string digest=Path.GetFileName(cache), app=Path.Combine(cache,"ArtArchive.exe");
                     if(!Regex.IsMatch(digest,@"\A[a-f0-9]{64}\z") ||
                        (File.GetAttributes(cache)&FileAttributes.ReparsePoint)!=0) continue;
-                    if(Directory.GetFileSystemEntries(cache).Length!=1 || !File.Exists(app) ||
+                    string marker=Path.Combine(cache,"preview.json");
+                    bool marked=File.Exists(marker) && (File.GetAttributes(marker)&FileAttributes.ReparsePoint)==0;
+                    if(Directory.GetFileSystemEntries(cache).Length!=(marked ? 2 : 1) || !File.Exists(app) ||
                        (File.GetAttributes(app)&FileAttributes.ReparsePoint)!=0 || Hash(app)!=digest) continue;
-                    try {File.Delete(app);Directory.Delete(cache);} catch(IOException) {} catch(UnauthorizedAccessException) {}
+                    try {if(marked) File.Delete(marker);File.Delete(app);Directory.Delete(cache);} catch(IOException) {} catch(UnauthorizedAccessException) {}
                 }
                 if(Directory.GetFileSystemEntries(folder).Length==0) Directory.Delete(folder);
             }
         } catch(IOException) {} catch(UnauthorizedAccessException) {}
     }
 
+#if !PREVIEW
     static void Shortcut(string software) {
         Directory.CreateDirectory(Local);
         string bootstrap=Path.Combine(Local,"ArtArchive.exe");
@@ -263,6 +291,7 @@ class Portable {
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
     static extern bool MoveFileEx(string from,string to,int flags);
+#endif
 
     static ProcessStartInfo PrepareStart(string app,string root,string version,string runtime) {
         Directory.CreateDirectory(runtime);
@@ -285,6 +314,133 @@ class Portable {
         } catch(IOException) {} catch(UnauthorizedAccessException) {}
     }
 
+#if PREVIEW
+    static readonly string SystemDrive=Path.GetPathRoot(Environment.SystemDirectory).ToUpperInvariant();
+
+    // Large files never go to the system disk: the program cache, the one-file extraction and the synthetic
+    // archive all live under the runtime chosen here. With too little room the launcher stops and says so.
+    static string PreviewRuntime(string archive,string version,string expected,long size) {
+        long first=3*size+2L*1024*1024*1024, again=512L*1024*1024;
+        string preferred=ReadDrive(PreferredDrive), previous=ReadDrive(AutoDrive);
+        var free=DriveInfo.GetDrives().ToDictionary(d=>d.Name.ToUpperInvariant(),d=>FreeBytes(d,archive));
+        var drives=free.Where(d=>d.Value>0 && d.Key!=SystemDrive && d.Key!=Path.GetPathRoot(Local).ToUpperInvariant())
+            .OrderByDescending(d=>d.Key==preferred).ThenByDescending(d=>d.Key==previous).ThenByDescending(d=>d.Value)
+            .Select(d=>d.Key).ToArray();
+        foreach(var drive in drives) {
+            string app=Path.Combine(drive,RuntimeFolder,WindowsIdentity.GetCurrent().User.Value,"components",version,expected,"ArtArchive.exe");
+            if(free[drive] < (File.Exists(app) ? again : first)) continue;
+            string path;
+            try { path=PrivateRuntime(drive); }
+            catch(IOException) {continue;}
+            catch(UnauthorizedAccessException) {continue;}
+            try { if(drive!=preferred) SaveDrive(AutoDrive,drive); }
+            catch(IOException) {} catch(UnauthorizedAccessException) {}
+            return path;
+        }
+        throw new IOException("预览版需要一个非系统盘来存放运行文件和缓存，至少要有 "+Math.Ceiling(first/1073741824.0)
+            +" GiB 可用空间。目前没有符合条件的磁盘，已停止，不会改用系统盘（"+SystemDrive.TrimEnd('\\')+"）。");
+    }
+
+    // Leftovers of a crashed one-file extraction are regenerable; remove them only while no preview is open.
+    static void SweepRuntime(string runtimeRoot) {
+        try {
+            string lockFile=Path.Combine(runtimeRoot,"preview","instance.lock"), runtime=Path.Combine(runtimeRoot,"runtime");
+            if(!Directory.Exists(runtime)) return;
+            FileStream held=null;
+            try {
+                if(File.Exists(lockFile)) held=new FileStream(lockFile,FileMode.Open,FileAccess.ReadWrite,FileShare.None);
+                foreach(var folder in Directory.GetDirectories(runtime,"_MEI*"))
+                    if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)==0) Directory.Delete(folder,true);
+            } finally {if(held!=null) held.Dispose();}
+        } catch(IOException) {} catch(UnauthorizedAccessException) {}
+    }
+
+    // First start from pCloud installs the launcher copy and the desktop shortcut for this Windows user.
+    // Later starts pick up a newer launcher only when its preview signature verifies; it takes effect next time.
+    static void Install(string channel) {
+        LocalDirectory(Local);
+        string bootstrap=Path.Combine(Local,Product+".exe"), source=Path.Combine(channel,Product+".exe");
+        bool installed=string.Equals(Self,bootstrap,StringComparison.OrdinalIgnoreCase);
+        if(File.Exists(source) && File.Exists(Path.Combine(channel,"launcher.info")) && (!File.Exists(bootstrap) || Hash(bootstrap)!=Hash(source))) {
+            long size;
+            string expected=Manifest(Path.Combine(channel,"launcher.info"),"launcher",LauncherDomain,4L*1024*1024,out size);
+            string tmp=Path.Combine(Local,Guid.NewGuid().ToString("N")+".tmp");
+            try {
+                File.Copy(source,tmp);
+                if(new FileInfo(tmp).Length!=size || Hash(tmp)!=expected) throw new InvalidDataException("预览启动器校验不符，请等待云盘同步完成");
+                if(File.Exists(bootstrap)) {
+                    string old=Path.Combine(Local,Product+".old");
+                    if(File.Exists(old)) File.Delete(old);
+                    File.Move(bootstrap,old);
+                }
+                File.Move(tmp,bootstrap);
+            } finally {if(File.Exists(tmp)) File.Delete(tmp);}
+        }
+        if(!File.Exists(bootstrap)) return;
+        string dest=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Product+".lnk");
+        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+        dynamic link=shell.CreateShortcut(dest);
+        if(File.Exists(dest) && string.Equals((string)link.TargetPath,bootstrap,StringComparison.OrdinalIgnoreCase)) return;
+        if(File.Exists(dest)) throw new IOException("桌面已有其他目标的同名快捷方式，请先将它重命名。");
+        link.TargetPath=bootstrap;link.Arguments="";link.WorkingDirectory=Environment.SystemDirectory;link.IconLocation=bootstrap+",0";
+        link.Description="打开 pCloud 中最新的 ArtArchive 预览版（合成数据，与正式版隔离）";link.Save();
+        if(!installed) Log("shortcut ready");
+    }
+
+    [STAThread] static int Main(string[] args) {
+        bool quiet=args.Contains("--quiet");
+        if(quiet) args=args.Where(value=>value!="--quiet").ToArray();
+        string stage="locate-drive";
+        try {
+            bool localBundle=Path.GetFileNameWithoutExtension(Self)==Product+" Local";
+            string root=FindRoot();
+            if(args.SequenceEqual(new[]{"--storage"})) {stage="storage-settings";SelectStorage(root);return 0;}
+            if(root==null && !localBundle)
+                throw new IOException("未找到此 ArtArchive 档案库。请先登录 pCloud Drive，等待软件目录可用，再重新打开预览版。");
+            string channel=localBundle ? Path.GetDirectoryName(Self) : Path.Combine(root,Software,Channel);
+            if(!localBundle) {
+                stage="install-launcher";
+                try {Install(channel);}
+                catch(Exception ex) {Log("install skipped "+ex.GetType().Name);if(!File.Exists(Path.Combine(Local,Product+".exe"))) throw;}
+            }
+            stage="read-version";
+            string pointer=Path.Combine(channel,Pointer);
+            if(!File.Exists(pointer)) throw new IOException("pCloud 中还没有可用的预览版，请稍后再试。");
+            string version=File.ReadAllText(pointer).Trim();
+            if(!VersionName(version)) throw new InvalidDataException("版本号无效");
+            stage="verify-signature";
+            long size;
+            string expected=VerifiedHash(Path.Combine(channel,version),version,out size);
+            stage="choose-disk";
+            string runtimeRoot=PreviewRuntime(root,version,expected,size);
+            stage="verify-cache";
+            string app=Cache(channel,version,runtimeRoot);
+            stage="prepare-runtime";
+            SweepRuntime(runtimeRoot);
+            var start=PrepareStart(app,null,version,LocalDirectory(Path.Combine(runtimeRoot,"runtime")));
+            foreach(var name in new[]{"ARTARCHIVE_PORTABLE_VERSION","ARTARCHIVE_PREVIEW_ROOT"}) start.EnvironmentVariables.Remove(name);
+            start.EnvironmentVariables["ARTARCHIVE_PROFILE"]="preview";
+            start.EnvironmentVariables["ARTARCHIVE_PREVIEW_BUILD"]=version;
+            start.EnvironmentVariables["ARTARCHIVE_RUNTIME_ROOT"]=runtimeRoot;
+            stage="start-client";
+            if(args.Length==2 && args[0]=="--preview-check") {
+                var report=Path.GetFullPath(args[1]);
+                if(report.Contains("\"")) throw new InvalidDataException("无效测试路径");
+                start.Arguments=args[0]+" \""+report+"\"";
+                using(var p=Process.Start(start)){p.WaitForExit();return p.ExitCode;}
+            }
+            using(var p=Process.Start(start)){Log("started preview "+version+" runtime "+Path.GetPathRoot(runtimeRoot));}
+            TrimComponents(runtimeRoot,version,1);
+            return 0;
+        } catch(Exception ex) {
+            var native=ex as Win32Exception;
+            Log("failure "+stage+" "+ex.GetType().Name
+                +(native!=null ? " Win32="+native.NativeErrorCode : " HRESULT=0x"+ex.HResult.ToString("X8")));
+            if(!quiet) MessageBox.Show(ex.Message+"\n\n启动步骤："+stage,Product,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            return 1;
+        }
+    }
+#else
     [STAThread] static int Main(string[] args) {
         bool quiet=args.Contains("--quiet");
         if(quiet) args=args.Where(value=>value!="--quiet").ToArray();
@@ -336,4 +492,5 @@ class Portable {
             return 1;
         }
     }
+#endif
 }

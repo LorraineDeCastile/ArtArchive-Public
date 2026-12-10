@@ -198,6 +198,19 @@ class StyleLibraryPageLogic(unittest.TestCase):
         self.root = preview.archive()
         self.series = preview.SERIES
 
+    def test_window_attributes_do_not_hide_its_actions(self):
+        # A value stored on the window under the name of one of its actions would silently disable that button.
+        import ast
+        for file, name in (('ui.py', 'Studio'), ('library_desk.py', 'LibraryDesk'), ('style_desk.py', 'StyleDesk')):
+            tree = ast.parse((Path(__file__).with_name(file)).read_text(encoding='utf-8'))
+            cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
+            methods = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
+            stored = {t.attr for n in ast.walk(cls) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+                      for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
+                      for t in ast.walk(t) if isinstance(t, ast.Attribute)
+                      and isinstance(t.value, ast.Name) and t.value.id == 'self' and isinstance(t.ctx, ast.Store)}
+            self.assertEqual(methods & stored, set(), f'{name} stores a value over its own action')
+
     def test_preview_uses_only_its_synthetic_archive(self):
         self.assertTrue(self.preview.active())
         self.assertEqual(drive.locate(), self.root)

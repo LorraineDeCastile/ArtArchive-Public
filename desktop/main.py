@@ -167,10 +167,22 @@ def main():
             lock.seek(0)
             try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
             except OSError:return
-            preview.archive()
+            archive=preview.archive()
             cloud=Cloud(preview.store(Store),client=preview.Offline())
             root=tk.Tk()
-            Studio(root,cloud,online=False)
+            app=Studio(root,cloud,online=False)
+            if len(sys.argv)==3 and sys.argv[1]=='--preview-check':
+                # Launcher acceptance: report where every preview file lives, then exit.
+                from desktop.ui import STYLE_PAGE
+                root.update();app.go(STYLE_PAGE);root.update()
+                Path(sys.argv[2]).write_text(json.dumps({'preview':True,'build':os.environ.get('ARTARCHIVE_PREVIEW_BUILD',''),
+                    'runtime_root':os.environ.get('ARTARCHIVE_RUNTIME_ROOT',''),'profile':str(home),'archive':str(archive),
+                    'temp_directory':tempfile.gettempdir(),'executable':sys.executable,
+                    'marker':Path(sys.executable).with_name('preview.json').is_file(),
+                    'style_library':type(app.desk).__name__=='StyleDesk',
+                    'production_archive':(archive/'08_软件程序').exists()}),encoding='utf-8')
+                root.destroy()
+                return
             root.mainloop()
         return
     root_folder=Path(os.environ['LOCALAPPDATA'])/'ArtArchive-Public'/'Desktop'

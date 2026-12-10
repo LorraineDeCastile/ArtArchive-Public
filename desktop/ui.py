@@ -38,8 +38,8 @@ class Studio:
                 self.snapshot = saved
         self.online, self.page = online,PAGES[0]
         self.home_page=PAGES[0]
-        self.preview=preview.active()
-        if self.preview:self.test_mount=preview.archive()  # index the synthetic archive while offline
+        self.is_preview=preview.active()
+        if self.is_preview:self.test_mount=preview.archive()  # index the synthetic archive while offline
         self.history_batch=preview_cache.load(self.store,cloud.session['owner']) if cloud.session else Batch()
         self.media_roots=()
         self.desk=None
@@ -53,7 +53,7 @@ class Studio:
         self.rows = []
         root.iconbitmap(default=str(theme.ICON))
         root.iconbitmap(str(theme.ICON))
-        root.title('ArtArchive Preview · 预览版（合成数据，不连接正式资料）' if self.preview else 'ArtArchive · 私人创作档案')
+        root.title(('ArtArchive Preview · 预览版 '+os.environ.get('ARTARCHIVE_PREVIEW_BUILD','')).strip()+'（合成数据，不连接正式资料）' if self.is_preview else 'ArtArchive · 私人创作档案')
         root.geometry('1160x780')
         root.minsize(760,520)
         root.option_add('*Font', ('Microsoft YaHei UI',10))
