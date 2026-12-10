@@ -2,7 +2,7 @@
 name: artarchive-style-creation
 description: 按 ArtArchive 系列风格库进行角色与游戏美术创作（水浒传、三国志、Slot 游戏美术等系列）。在为已有系列设计新角色、修改角色立绘或卡面、生成或调整图片、审查画面是否符合系列风格时使用。Use when creating, revising or reviewing character art or game art that must match one of the owner's ArtArchive series styles.
 metadata:
-  version: "1.1.1"
+  version: "1.2.0"
   source: ArtArchive
 ---
 
@@ -42,13 +42,15 @@ python scripts/aa_style.py brief --series <系列> --role <角色文件夹名，
 
 按分析执行。与规范冲突的用户新要求照做，并在第 5 步记录。
 
+**在已确认的图上修改、或同一张图改到第二轮时**，先读 [references/revision-method.md](references/revision-method.md)，按 [assets/修改范围.md](assets/修改范围.md) 写清「不可修改」和「本次修改」再动手。要点：每一轮都从她确认的那一版出发，不拿上一轮的结果接着改；一轮只变一样；只动她要改的那一处，面部、构图和风格不动；三轮没有改好就停下来交给她决定。
+
 ## 4. 创作后自检（交付前）
 
 ```
 python scripts/aa_style.py checklist --series <系列> --role <角色>
 ```
 
-对照成品逐条填写结论和画面依据；「不符合」的先修改再交付，改不了的如实写明。把填好的表和成品一起给用户。自检的写法见 [assets/自检说明.md](assets/自检说明.md)。
+对照成品逐条填写结论和画面依据（表的后半是人体、透视、结构、光影、虚实、节奏的通用检查，以及修改任务与基准的对照）；「不符合」的先修改再交付，改不了的如实写明。把填好的表和成品一起给用户。自检的写法见 [assets/自检说明.md](assets/自检说明.md)。
 
 ## 5. 结束时回传（让经验回到风格库）
 
