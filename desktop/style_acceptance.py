@@ -277,5 +277,96 @@ class StyleLibraryPageLogic(unittest.TestCase):
         with self.assertRaises(ValueError):rules.replace_section('# 没有小节', 'focus', 'x')
 
 
+class ArtBible(unittest.TestCase):
+    """Merging by meaning, scopes, what needs the owner, decisions and thumbnails."""
+    def quote(self, text, role, session, adoption='verified', n=[0]):
+        n[0] += 1
+        return dict(text=text, message=f'm{n[0]}', session=session, line=1, time=f'2026-11-{n[0]:02d}', role=role,
+                    adoption=adoption, author='本人设计指导', comparison=f'04_角色创作档案/{role}/c{n[0]}.png' if adoption == 'verified' else '')
+
+    def book(self, quotes, decisions=None):
+        from desktop.style import bible
+        doc = dict(dimensions={'depth': dict(items=quotes)}, other=[])
+        return bible.build(doc, decisions)
+
+    def rule(self, book, rule_id):
+        return next(r for c in book['chapters'] for r in c['rules'] if r['id'] == rule_id)
+
+    def test_differently_worded_comments_become_one_rule(self):
+        book = self.book([self.quote('雾气再多一点', '水浒/006林冲', 'a'), self.quote('背景的烟太均匀了', '水浒/014武松', 'b'),
+                          self.quote('加一点空气感', '水浒/013鲁智深', 'c', 'unverified')])
+        mist = self.rule(book, 'depth.mist')
+        self.assertEqual(len(mist['quotes']), 3)
+        self.assertEqual((mist['status'], mist['scope'], mist['auto'], mist['adopted']), ('established', 'series', True, 2))
+        self.assertEqual(len(mist['comparisons']), 2)
+        depth = next(c for c in book['chapters'] if c['key'] == 'depth')
+        self.assertEqual(depth['summary'], mist['title'])
+        self.assertNotIn('雾气再多一点', depth['summary'], 'the overview states guidance, not chat quotes')
+        self.assertEqual(book['review'], [])
+
+    def test_scopes_and_what_is_asked_of_the_owner(self):
+        book = self.book([
+            self.quote('身材比例要更魁梧', '水浒/013鲁智深', 'a'), self.quote('体型还是不够魁梧', '水浒/013鲁智深', 'b'),
+            self.quote('剪影要更清楚', '水浒/014武松', 'a'),
+            self.quote('保留笔触', '水浒/014武松', 'a', 'unverified'), self.quote('笔触不要抹平', '水浒/006林冲', 'b', 'unverified'),
+            self.quote('构图改成仰视镜头', '水浒/006林冲', 'a', 'unverified')])
+        self.assertEqual(self.rule(book, 'anatomy.build')['scope'], 'role')
+        self.assertEqual(self.rule(book, 'silhouette.shape')['scope'], 'once')
+        self.assertEqual([r['id'] for r in book['review']], ['brushwork.brush'], 'only repeated, unproven points are asked')
+        self.assertEqual(self.rule(book, 'composition.camera')['status'], 'candidate')
+        self.assertEqual(book['counts'], dict(series=0, role=1, once=1))
+        self.assertEqual(next(c for c in book['chapters'] if c['key'] == 'anatomy')['core'], 0)
+
+    def test_owner_decisions_override_and_are_versioned(self):
+        from desktop.style import bible
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp); (root / drive.ROLES / '水浒/006林冲').mkdir(parents=True)
+            quotes = [self.quote('保留笔触', '水浒/014武松', 'a', 'unverified'), self.quote('笔触不要抹平', '水浒/006林冲', 'b', 'unverified')]
+            bible.decide(root, '水浒', 'brushwork.brush', status='accepted', statement='  笔触要看得见 ')
+            rule = self.rule(self.book(quotes, bible.decisions(root, '水浒')), 'brushwork.brush')
+            self.assertEqual((rule['status'], rule['auto'], rule['title'], rule['reworded']), ('established', False, '笔触要看得见', True))
+            bible.decide(root, '水浒', 'brushwork.brush', status='rejected', scope='role', statement='')
+            rule = self.rule(self.book(quotes, bible.decisions(root, '水浒')), 'brushwork.brush')
+            self.assertEqual((rule['status'], rule['scope'], rule['reworded']), ('rejected', 'role', False))
+            bible.decide(root, '水浒', 'brushwork.brush', status=None, scope=None)
+            self.assertEqual(bible.decisions(root, '水浒'), {})
+            self.assertEqual(len(list((root / storage.STYLE_ROOT / '水浒/versions/bible').iterdir())), 3)
+            with self.assertRaises(ValueError):bible.decide(root, '水浒', 'depth.unknown', status='accepted')
+            with self.assertRaises(ValueError):bible.decide(root, '水浒', 'depth.mist', scope='everyone')
+
+    def test_thumbnails_are_small_cached_and_never_open_a_psd(self):
+        from desktop.style import thumbs
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'archive'; folder = root / drive.ROLES / '水浒/006林冲'; folder.mkdir(parents=True)
+            cache = Path(tmp) / 'cache'
+            Image.new('RGB', (1600, 2400), (90, 60, 60)).save(folder / 'a.png')
+            (folder / 'a.psd').write_bytes(b'not a real psd')
+            (folder / 'b.psd').write_bytes(b'not a real psd')
+            rel = f'{drive.ROLES}/水浒/006林冲/'
+            small = thumbs.thumbnail(root, rel + 'a.png', 320, cache)
+            self.assertLessEqual(max(small.size), 320)
+            files = list(cache.iterdir())
+            self.assertEqual(len(files), 1); self.assertLess(files[0].stat().st_size, 60_000)
+            self.assertTrue(files[0].name.startswith(thumbs.PREFIX))
+            thumbs.thumbnail(root, rel + 'a.png', 320, cache)
+            self.assertEqual(list(cache.iterdir()), files, 'second request reuses the cached file')
+            self.assertEqual(thumbs.source(root, rel + 'a.psd'), folder / 'a.png', 'the exported picture stands in for the PSD')
+            self.assertIsNone(thumbs.thumbnail(root, rel + 'b.psd', 320, cache), 'a PSD without an export shows a placeholder')
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ['a.png', 'a.psd', 'b.psd'], 'nothing is written beside the originals')
+            with self.assertRaises(ValueError):thumbs.thumbnail(root, '08_软件程序/x.png', 320, cache)
+
+    def test_preview_archive_feeds_the_overview(self):
+        with TemporaryDirectory() as tmp, unittest.mock.patch.dict(os.environ, {'ARTARCHIVE_PROFILE': 'preview', 'ARTARCHIVE_PREVIEW_ROOT': tmp}):
+            from desktop import preview
+            from desktop.style import bible, collect
+            root = preview.archive()
+            book = bible.build(collect.saved(root, preview.SERIES))
+            depth = next(c for c in book['chapters'] if c['key'] == 'depth')
+            self.assertGreaterEqual(depth['core'], 2)
+            self.assertTrue(all((root / c).is_file() for c in depth['comparisons']))
+            self.assertEqual(len({c.split('/')[2] for c in depth['comparisons']}), len(depth['comparisons']), 'one comparison per character')
+            self.assertTrue(book['review'] and book['role_rules'])
+
+
 if __name__ == '__main__':
     unittest.main()

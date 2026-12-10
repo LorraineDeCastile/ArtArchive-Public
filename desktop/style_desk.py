@@ -1,5 +1,5 @@
-"""Style library page: the nine art-language dimensions of one series, the owner's own revision comments
-sorted into them, representative works and rule versions. All logic lives in desktop.style; this file is layout."""
+"""Style library page. It opens on the art bible overview (desktop.style_bible_view); the nine dimensions,
+the full comment table, rule text and versions are the detail page built here. Logic lives in desktop.style."""
 from pathlib import Path
 from queue import Queue, Empty
 from threading import Thread
@@ -10,7 +10,8 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 
 from desktop import drive, theme
-from desktop.style import collect, model, rules, storage
+from desktop.style import bible, collect, model, rules, storage
+from desktop.style_bible_view import BibleView
 
 FONT = 'Microsoft YaHei UI'
 BADGE = {'verified': '✓ 已核实采用', 'confirmed': '● 本人确认', 'unverified': '○ 待确认'}
@@ -47,6 +48,11 @@ class StyleDesk:
         self.key = model.DIMENSIONS[0][0]
         self.text = ''
         self.doc = None
+        self.book = None
+        self.exemplar_rows = []
+        self.versions = []
+        self.mode = 'home'
+        self.make_button = button
         self.rows = {}
         self.photo = None
         self.jobs = Queue()
@@ -77,16 +83,16 @@ class StyleDesk:
     def poll(self):
         if not self.live():
             return
-        try:
-            done, value, error = self.jobs.get_nowait()
-        except Empty:
-            pass
-        else:
+        for _ in range(12):  # thumbnails arrive in bursts
+            try:
+                done, value, error = self.jobs.get_nowait()
+            except Empty:
+                break
             if error:
                 self.app.status.set(error)
             elif done:
                 done(value)
-        self.frame.after(80, self.poll)
+        self.frame.after(60, self.poll)
 
     # ---- layout ---------------------------------------------------------------------------------
     def build(self):
@@ -99,10 +105,18 @@ class StyleDesk:
         self.picker.bind('<<ComboboxSelected>>', lambda _: self.open_series())
         self.app.theme_picker(bar).pack(side='right', padx=3)
         button(bar, '打开风格库文件夹', self.open_folder).pack(side='right', padx=4)
-        self.organize_button = button(bar, '整理本人修改意见', self.organize, primary=True)
+        self.organize_button = button(bar, '重新整理', self.organize)
         self.organize_button.pack(side='right', padx=4)
+        self.tabs = {}
+        switch = tk.Frame(bar, bg=theme.p.panel)
+        switch.pack(side='left', padx=18)
+        for mode, title in (('home', '设定集总览'), ('detail', '详细资料')):
+            self.tabs[mode] = button(switch, title, lambda mode=mode: self.show(mode))
+            self.tabs[mode].pack(side='left', padx=(0, 2))
 
-        panes = tk.PanedWindow(self.frame, orient='horizontal', bg=theme.p.line, sashwidth=5, bd=0, showhandle=False)
+        self.bible = BibleView(self, self.frame)
+        self.detail_frame = tk.Frame(self.frame, bg=theme.p.bg)
+        panes = tk.PanedWindow(self.detail_frame, orient='horizontal', bg=theme.p.line, sashwidth=5, bd=0, showhandle=False)
         panes.pack(fill='both', expand=True)
         left = tk.Frame(panes, bg=theme.p.panel)
         center = tk.Frame(panes, bg=theme.p.bg)
@@ -184,12 +198,39 @@ class StyleDesk:
         self.detail.tag_configure('note', foreground=theme.p.soft, font=(FONT, 9))
         self.detail.pack(fill='both', expand=True)
         self.fill_nav()
+        self.show('home')
+
+    def show(self, mode, key=None):
+        """Switch between the art bible (overview and chapters) and the detail page."""
+        if mode == 'home' and self.mode == 'detail' and self.modified() and not messagebox.askyesno(
+                '风格规范', '当前规范有未保存的修改，离开后将放弃这些修改。是否继续？', parent=self.frame):
+            return
+        self.mode = mode
+        for name, tab in self.tabs.items():
+            tab.configure(bg=theme.p.selected if name == mode else theme.p.field,
+                          fg=theme.p.soft if name == mode else theme.p.text)
+        if mode == 'detail':
+            self.bible.frame.pack_forget()
+            self.detail_frame.pack(fill='both', expand=True)
+            if key and self.nav.exists(key):
+                self.nav.selection_set(key)
+        else:
+            self.detail_frame.pack_forget()
+            self.bible.frame.pack(fill='both', expand=True)
+            self.bible.open('home')
 
     def restyle(self):
+        self.show_tabs()
+        self.bible.render()
         self.rule_changed()
         self.inspect()
         self.table.tag_configure('group', foreground=theme.p.soft)
         self.table.tag_configure('unverified', foreground=theme.p.muted)
+
+    def show_tabs(self):
+        for name, tab in self.tabs.items():
+            tab.configure(bg=theme.p.selected if name == self.mode else theme.p.field,
+                          fg=theme.p.soft if name == self.mode else theme.p.text)
 
     # ---- data -----------------------------------------------------------------------------------
     def find_archive(self):
@@ -211,17 +252,20 @@ class StyleDesk:
         series = self.series.get()
         def load():
             text = model.current_style(self.archive, series)
+            doc = collect.saved(self.archive, series)
             return (series, text if text is not None else model.template(series).decode('utf-8'),
-                    collect.saved(self.archive, series), model.exemplars(self.archive, series),
-                    model.style_versions(self.archive, series), text is not None and model.unsaved_edit(self.archive, series))
+                    doc, model.exemplars(self.archive, series), model.style_versions(self.archive, series),
+                    text is not None and model.unsaved_edit(self.archive, series),
+                    bible.build(doc, bible.decisions(self.archive, series)) if doc else None)
         self.work(load, self.loaded, '正在读取 ' + series + ' 风格库…')
 
     def loaded(self, value):
-        series, self.text, self.doc, self.exemplar_rows, self.versions, edited = value
+        series, self.text, self.doc, self.exemplar_rows, self.versions, edited, self.book = value
         if series != self.series.get():
             return
         self.fill_nav()
         self.choose()
+        self.bible.open('home')
         note = '；检测到您直接修改过 style.md，下次保存时会先保留这份内容' if edited else ''
         if self.doc:
             counts = self.doc['counts']
@@ -298,10 +342,13 @@ class StyleDesk:
         self.pending_message = message
         series = self.series.get()
         def load():
-            return (model.current_style(self.archive, series), collect.saved(self.archive, series),
-                    model.exemplars(self.archive, series), model.style_versions(self.archive, series))
+            doc = collect.saved(self.archive, series)
+            return (model.current_style(self.archive, series), doc,
+                    model.exemplars(self.archive, series), model.style_versions(self.archive, series),
+                    bible.build(doc, bible.decisions(self.archive, series)) if doc else None)
         def show(value):
-            self.text, self.doc, self.exemplar_rows, self.versions = value
+            self.text, self.doc, self.exemplar_rows, self.versions, self.book = value
+            self.bible.render()
             selected = next(iter(self.table.selection()), '')
             self.fill_nav()
             if self.key in dict(model.DIMENSIONS):

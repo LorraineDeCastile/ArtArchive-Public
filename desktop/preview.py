@@ -18,7 +18,7 @@ OWNER = 'preview-owner'
 EMAIL = '预览版 · 合成数据'
 SERIES = '水浒传108将'
 MARK = 'artarchive-preview.id'
-SEED = 3           # raise to rebuild the synthetic archive after its content changes
+SEED = 4           # raise to rebuild the synthetic archive after its content changes
 FOLDERS = ('00_待处理导入资料', '01_ChatGPT原始记录', '02_Codex原始记录', '03_参考素材', '04_角色创作档案',
            '05_版权证据报告', '06_商业授权档案', '07_数据库备份')
 ROLE_FOLDERS = ('1.psd', '2.创作记录', '3.交付物件', '4.商业授权档案')
@@ -42,7 +42,9 @@ ROLES = (
         ('c1', '11-21', '视觉中心放在脸部和上半身，背景对比度降低。', True),
         ('c2', '11-23', '皮肤不要磨皮，保留皱纹和胡须的细节。', True),
         ('c2', '11-23', '动态再夸张一点，重心压低，姿势要有力量。', False),
-        ('c2', '11-24', '远景和中景之间加一层雾，空间的虚实要拉开。', False))),
+        ('c2', '11-24', '远景和中景之间加一层雾，空间的虚实要拉开。', False),
+        ('c3', '11-26', '肩膀再宽一些，体型还是不够魁梧。', True),
+        ('c3', '11-26', '表情不要太凶，带一点豪爽的笑意。', True))),
 )
 
 
@@ -126,6 +128,24 @@ def picture(path, name, tint, stage):
     image.save(path)
 
 
+def comparison(before, after):
+    """A synthetic before/after sheet in the layout of the real comparison images."""
+    from io import BytesIO
+    from PIL import Image, ImageEnhance, ImageFilter
+    with Image.open(after) as image:
+        right = image.convert('RGB')
+    right.thumbnail((450, 640))
+    key = int(sha256(str(before).encode()).hexdigest(), 16)
+    left = ImageEnhance.Contrast(right).enhance(1.35 - (key % 3) * .1)
+    left = ImageEnhance.Color(left).enhance(1.5).filter(ImageFilter.SMOOTH_MORE)
+    sheet = Image.new('RGB', (right.width * 2 + 18, right.height), (24, 22, 26))
+    sheet.paste(left, (0, 0))
+    sheet.paste(right, (right.width + 18, 0))
+    data = BytesIO()
+    sheet.save(data, 'PNG')
+    return data.getvalue()
+
+
 def build(root):
     from desktop import contributions, drive
     for folder in FOLDERS:
@@ -144,10 +164,16 @@ def build(root):
             session_id = sha256(f'{folder}-{session}'.encode()).hexdigest()[:32]
             session_id = f'{session_id[:8]}-{session_id[8:12]}-{session_id[12:16]}-{session_id[16:20]}-{session_id[20:]}'
             time = f'2026-{day}T{9 + n:02d}:30:00Z'
-            records.append(dict(id=sha256(f'{role}{n}{text}'.encode()).hexdigest(), instruction=text,
-                                kind='本人设计指导', original_time=time, images={},
-                                check=dict(status='pixel-confirmed' if adopted else 'unverified'),
-                                origins=[dict(session=session_id, source_name='rollout-preview.jsonl', line=40 + n * 12, time=time)]))
+            record = dict(id=sha256(f'{role}{n}{text}'.encode()).hexdigest(), instruction=text,
+                          kind='本人设计指导', original_time=time, images={},
+                          check=dict(status='pixel-confirmed' if adopted else 'unverified'),
+                          origins=[dict(session=session_id, source_name='rollout-preview.jsonl', line=40 + n * 12, time=time)])
+            if adopted:
+                sheet = comparison(f'{role}{n}', root / drive.ROLES / role / f'{folder}（定稿）.png')
+                file = contributions.immutable(root, [*contributions.archive_base(root, role, OWNER), 'comparisons',
+                                                      sha256(sheet).hexdigest() + '.png'], sheet)
+                record['comparison'] = dict(path=file.relative_to(root).as_posix(), sha256=sha256(sheet).hexdigest(), derivative=True)
+            records.append(record)
         doc = dict(schema=contributions.SCHEMA, owner=contributions.owner_key(OWNER), role=role, records=records,
                    checked_at=datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat(), preview=True)
         data = contributions.packed(doc)

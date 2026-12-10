@@ -34,7 +34,8 @@ def entries(root, owner, series):
                                     session=origin.get('session', ''), line=origin.get('line'),
                                     time=record.get('original_time') or origin.get('time', ''),
                                     personal=str(record.get('kind', '')).startswith('本人上传'),
-                                    pictures=bool(record.get('images')))))
+                                    pictures=bool(record.get('images')),
+                                    comparison=(record.get('comparison') or {}).get('path', ''))))
             if record.get('check', {}).get('status') == 'pixel-confirmed':
                 verified.add(record['id'])
     return rows, verified, skipped
