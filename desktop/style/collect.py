@@ -41,6 +41,12 @@ def entries(root, owner, series):
                                     comparison=(record.get('comparison') or {}).get('path', ''))))
             if record.get('check', {}).get('status') == 'pixel-confirmed':
                 verified.add(record['id'])
+    from desktop.style import creation
+    plain = lambda text: ''.join(text.split()).strip('。．.！!；;，,')
+    known = {(role, plain(message['text'])) for role, message in rows}
+    for role, message in creation.sessions(root, series):       # said in a skill session, not yet in the archive
+        if (role, plain(message['text'])) not in known:
+            rows.append((role, message))
     return rows, verified, skipped
 
 

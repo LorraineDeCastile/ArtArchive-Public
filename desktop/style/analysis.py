@@ -43,6 +43,8 @@ def instructions(series, chapters):
 
 你在帮一位职业游戏美术整理她本人的美术风格设定集。请只依据本文件夹里的材料工作，不要联网，不要修改 input/ 和 images/。
 
+如果已安装技能 `artarchive-style-learning`，请按该技能的流程和方法执行；本文件是这个任务包的具体材料说明。
+
 ## 材料
 
 - `input/comments.json`：她本人在历次创作中提出的修改意见（只有她的原话，没有任何 AI 回复）。
@@ -129,7 +131,9 @@ def _reduced(root, relative, edge):
 
 def make_pack(root, series, doc, works, chapters, catalog, now=None):
     """Write the task pack and return its folder. Originals are only read; copies are reduced JPEG files."""
-    from desktop.style import bible
+    from desktop.style import bible, layers
+    if not layers.may_leave_computer(root, series):
+        raise ValueError('这是公司项目，未经你允许不会生成交给 AI 服务的任务包')
     stamp = storage.stamp(now)
     base = [storage.PACK_ROOT, series, f'{PACK_KIND}-{stamp}']
     folder = storage.support_path(root, base)

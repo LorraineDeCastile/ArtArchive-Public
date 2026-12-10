@@ -13,7 +13,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Media helper compilation failed.' }
     & $Python -m PyInstaller --noconfirm --clean --onefile --windowed --name ArtArchive-Public --paths $repo `
         --icon "$PSScriptRoot/ArtArchive.ico" --add-binary "$media;desktop" `
-        --add-data "$PSScriptRoot/ArtArchive.ico;desktop" --add-data "$PSScriptRoot/sidebar_icons;desktop/sidebar_icons" `
+        --add-data "$PSScriptRoot/ArtArchive.ico;desktop" --add-data "$PSScriptRoot/sidebar_icons;desktop/sidebar_icons" --add-data "$PSScriptRoot/skills_bundle;desktop/skills_bundle" `
         --add-data "$PSScriptRoot/public-config.json;desktop" --add-data "$PSScriptRoot/update-public.key;desktop" `
         --add-data "$PSScriptRoot/portable/portable-public.xml;desktop/portable" `
         --distpath $Build --workpath "$Build/pyi" --specpath $Build "$PSScriptRoot/main.py"

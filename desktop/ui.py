@@ -5,6 +5,7 @@ from pathlib import Path
 from queue import Queue, Empty
 import os
 import subprocess
+import threading
 from desktop import drive
 from threading import Thread
 import tkinter as tk
@@ -39,6 +40,7 @@ class Studio:
         self.online, self.page = online,PAGES[0]
         self.home_page=PAGES[0]
         self.is_preview=preview.active()
+        if self.store.get('skills_auto',True):threading.Thread(target=self.sync_skills,daemon=True).start()
         if self.is_preview:self.test_mount=preview.archive()  # index the synthetic archive while offline
         self.history_batch=preview_cache.load(self.store,cloud.session['owner']) if cloud.session else Batch()
         self.media_roots=()
@@ -169,6 +171,12 @@ class Studio:
             self.check_update(False)
         self.root.after(24*3600000,self.auto_update)
 
+    def sync_skills(self):
+        # Keep the agent skills on this computer at the version shipped with the program; never blocks the window.
+        try:
+            from desktop import skills
+            skills.sync()
+        except Exception:pass
     def go(self,page):
         self.page=page
         self.search.set('')

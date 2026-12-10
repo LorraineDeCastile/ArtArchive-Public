@@ -1,0 +1,27 @@
+{
+  "schema": "artarchive.style.analysis/1",
+  "summary": "",
+  "role_types": [
+    {"role": "", "type": "", "note": ""}
+  ],
+  "rules": [
+    {
+      "id": "",
+      "chapter": "",
+      "chapter_title": "",
+      "title": "",
+      "guidance": "",
+      "scope": "series",
+      "applies_when": "",
+      "not_when": "",
+      "roles": [],
+      "evidence": [],
+      "works": [],
+      "confidence": "medium",
+      "needs_owner": ""
+    }
+  ],
+  "conflicts": [
+    {"evidence": [], "note": "", "question": ""}
+  ]
+}

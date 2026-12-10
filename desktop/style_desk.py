@@ -13,7 +13,7 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 
 from desktop import drive, preview, theme
-from desktop.style import analysis, bible, collect, model, rules, storage
+from desktop.style import analysis, bible, brief, collect, layers, model, rules, storage
 from desktop.style_bible_view import BibleView
 
 FONT = 'Microsoft YaHei UI'
@@ -114,6 +114,7 @@ class StyleDesk:
         self.picker.bind('<<ComboboxSelected>>', lambda _: self.open_series())
         self.app.theme_picker(bar).pack(side='right', padx=3)
         button(bar, '打开风格库文件夹', self.open_folder).pack(side='right', padx=4)
+        button(bar, 'Skill 管理', self.open_skills).pack(side='right', padx=4)
         self.organize_button = button(bar, '重新整理', self.organize)
         self.organize_button.pack(side='right', padx=4)
         self.tabs = {}
@@ -276,6 +277,8 @@ class StyleDesk:
         doc = collect.saved(self.archive, series)
         chosen = model.exemplars(self.archive, series)
         findings = analysis.current(self.archive, series)
+        layers.ingest(self.archive, model.series_names(self.archive))   # rules dictated in agent sessions
+        brief.sync(self.archive, series)      # what the agent skills read; rewritten only when the library changed
         newest = next(iter(analysis.packs(self.archive, series)), None)
         state = dict(pack=None, running=self.analysis_state['running'], comments=0, works=0, pairs=0,
                      codex=bool(shutil.which('codex')))
@@ -314,6 +317,10 @@ class StyleDesk:
             self.organize()
         else:
             self.app.status.set(f"{value['series']} 风格库 · 还没有整理过修改意见，点击「重新整理」开始{note}")
+
+    def open_skills(self):
+        from desktop.skill_panel import SkillPanel
+        self.skill_panel = SkillPanel(self)
 
     # ---- style analysis with Codex --------------------------------------------------------------
     def make_pack(self):

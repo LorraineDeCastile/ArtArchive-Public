@@ -24,7 +24,15 @@ def main(out):
     out.mkdir(parents=True, exist_ok=True)
     preview.archive()
     root = tk.Tk()
-    app = Studio(root, Cloud(preview.store(Store), client=preview.Offline()), online=False)
+    store = preview.store(Store)
+    store.set('skills_auto', False)          # the screenshots must not install anything on the build machine
+    from desktop import skills
+    home = preview.base() / 'shot-home'
+    for name in ('.claude', '.codex'):
+        (home / name).mkdir(parents=True, exist_ok=True)
+    real_agents = skills.agents
+    skills.agents = lambda _=None: real_agents(home)
+    app = Studio(root, Cloud(store, client=preview.Offline()), online=False)
     root.geometry('1360x860+0+0')
     shots = []
 
@@ -87,14 +95,25 @@ def main(out):
     pump(2.5)
     down(.2)
     shot('09-风格分析任务包', '生成风格分析任务包后：在 Codex 中打开文件夹并发送一句话，结果自动读回')
+    desk.open_skills()
+    pump(2.5)
+    panel = desk.skill_panel
+    panel.geometry('980x720+120+40')
+    pump(.8)
+    shot('10-Skill管理-安装前', 'Skill 管理：两个技能包的版本，以及本机 Codex 和 Claude Code 的安装状态', panel)
+    panel.sync()
+    pump(3)
+    shot('11-Skill管理-安装后', 'Skill 管理：一键安装并同步之后；下方是适用系列和云端用的创作任务包', panel)
+    panel.destroy()
+    pump(.5)
     desk.show('detail', 'depth')
     pump(1.5)
-    shot('10-详细资料-九个维度', '详细资料页：九个维度、全部历史意见与规范文字（二级页面）')
+    shot('12-详细资料-九个维度', '详细资料页：九个维度、全部历史意见与规范文字（二级页面）')
     desk.show('home')
     app.choose_theme('奶油樱粉')
     pump(2.5)
     down(.3)
-    shot('11-核心美术规范-奶油樱粉主题', '核心美术规范：奶油樱粉主题')
+    shot('13-核心美术规范-奶油樱粉主题', '核心美术规范：奶油樱粉主题')
     app.choose_theme(theme.DEFAULT)
     (out / 'shots.json').write_text(json.dumps(shots, ensure_ascii=False, indent=1), encoding='utf-8')
     root.destroy()
