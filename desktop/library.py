@@ -13,6 +13,7 @@ from app import backup_state
 from desktop import drive, evidence, history
 from desktop.png_export import META as EXPORT_META, TAG as SOURCE_TAG, digest as file_hash, read_receipt
 from desktop.local import linked
+from desktop.stages import FOLDER as STAGES
 
 ROOTS=(drive.ROLES,'03_参考素材',drive.INBOX)
 RASTER={'.png','.jpg','.jpeg','.webp','.tiff','.tif','.gif','.bmp','.avif'}
@@ -71,7 +72,7 @@ def scan(root,prior=()):
         if not top.is_dir() or linked(top):continue
         for current,dirs,files in os.walk(top,followlinks=False,onerror=onerror):
             base=Path(current)
-            dirs[:]=[d for d in dirs if d.casefold()!=EXPORT_META and d!='人工设计贡献' and drive.safe_part(d) and not linked(base/d)]
+            dirs[:]=[d for d in dirs if d.casefold()!=EXPORT_META and d not in ('人工设计贡献',STAGES) and drive.safe_part(d) and not linked(base/d)]
             for name in files:
                 ext=Path(name).suffix.lower()
                 if not drive.safe_part(name):continue
@@ -148,7 +149,7 @@ def inventory(index,snapshot,records):
     receipts=backup_state.latest(snapshot.get('events',[]))
     result=[];by_hash=defaultdict(list);visited=set()
     def add(row,meta,path):
-        if '人工设计贡献' in path.split('/'):return
+        if '人工设计贡献' in path.split('/') or STAGES in path.split('/'):return
         name=meta.get('original_name') or Path(path).name
         parts=path.split('/')
         if TEST.search(name+' '+meta.get('source','')):return

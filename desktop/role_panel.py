@@ -90,7 +90,8 @@ class RolePanel(tk.Frame):
         for title in ('创作记录','交付物件','商业授权'):
             matches=[e for e in children if title in e.name]
             targets.append(matches[0].rel if len(matches)==1 else None)
-        signature=(identity,desk.role_title(a),cover.fingerprint,cover.kind,cover.status,folder,tuple(targets),
+        commercial=desk.commercial(a)
+        signature=(identity,desk.role_title(a),cover.fingerprint,cover.kind,cover.status,folder,tuple(targets),commercial,
                    tuple((v.path,v.generated_src) for v in linked),len(records),len(sessions),self.more,self.expanded,theme.p,
                    cover.digest,desk.check_note)
         if self.signature!=signature:
@@ -102,7 +103,7 @@ class RolePanel(tk.Frame):
             self.thumb.pack(side='left',padx=(0,8))
             title=tk.Frame(head,bg=theme.p.panel);title.pack(side='left',fill='x',expand=True)
             self.label(title,desk.role_title(a),12,True).pack(anchor='w')
-            self.label(title,a.project,muted=True).pack(anchor='w',pady=(5,0))
+            self.label(title,a.project+(' · 商业合同项目' if commercial else ''),muted=True).pack(anchor='w',pady=(5,0))
             stage='已确认定稿' if cover.confirmed else '未确认定稿'
             self.label(title,stage,muted=True).pack(anchor='w')
             self.line()
@@ -127,10 +128,10 @@ class RolePanel(tk.Frame):
             self.line()
             for i,title in enumerate(('创作记录','交付物件','商业授权')):
                 target=targets[i]
-                if i==0:
-                    self.row(title,'人工设计贡献',lambda:desk.open_contributions(a))
+                if i==0 and not commercial:        # a private creation: three whole pictures she chooses
+                    self.row(title,'三阶段作品',lambda:desk.open_stages(a))
                     continue
-                if target:self.row(title,'查看文件夹',lambda path=target:desk.folder_view(path))
+                if target:self.row(title,'沿用现有目录' if i==0 else '查看文件夹',lambda path=target:desk.folder_view(path))
                 elif i==0 and records:self.row(title,f'{len(records)} 条',lambda:desk.role_timeline(a))
                 else:self.row(title,'暂无')
             if sessions:self.row('Codex 会话',f'{len(sessions)} 个',lambda:desk.role_timeline(a))

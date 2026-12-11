@@ -654,6 +654,42 @@ class LibraryDesk(ArtistDesk):
         self.role_panel.show(a)
         self.app.contributions.request()
 
+    def commercial(self,a):
+        """Whether the role is a commercial contract project: it keeps the folders she made for the contract and
+        gets no three-stage record. Judged from what is already indexed, so nothing is read from the Drive here."""
+        from desktop import stages
+        files=self.files.catalog;folder=files.role_path(a.project,a.role)
+        licensed=folder and any(stages.present(c.name for c in files.children.get(e.rel,())) for e in files.children.get(folder,())
+                                if e.folder and stages.LICENCE in e.name)
+        return stages.commercial(a.project,licensed)
+
+    def record_folder(self,a):
+        """The creation-record folder the role already has, or None."""
+        files=self.files.catalog;folder=files.role_path(a.project,a.role)
+        found=[e.rel for e in files.children.get(folder,()) if e.folder and '创作记录' in e.name] if folder else []
+        return found[0] if len(found)==1 else None
+
+    def open_stages(self,a):
+        """The role's creation record: three whole pictures she chooses herself, side by side. A commercial
+        contract project has none: the folder she made for it is shown as it is."""
+        from desktop import stages
+        from desktop.stage_view import StageView
+        folder=self.files.catalog.role_path(a.project,a.role)
+        if not folder:
+            messagebox.showinfo('创作记录','本机尚未找到这个角色的 pCloud 目录。',parent=self.frame);return
+        if self.commercial(a):
+            target=self.record_folder(a) or folder
+            self.folder_view(target);return
+        same=[v for v in self.assets if (v.project,v.role)==(a.project,a.role)]
+        cover=next(iter(library.role_covers(same)),None)
+        final=cover.path if cover and cover.path and cover.ext in stages.PICTURES and library.cover_rank(cover)<=1 else ''
+        self.switch_mode('时间线')
+        self.scope=('角色',a.project,a.role);self.current=a.key;self.tree_update()
+        self.contribution_view=StageView(self.canvas.master,self,'/'.join(folder.split('/')[1:]),self.role_title(a),final,
+                                         lambda:self.open_contributions(a))
+        self.contribution_view.place(x=0,y=0,relwidth=1,relheight=1)
+        self.role_panel.show(a)
+
     def role_timeline(self,a):
         self.switch_mode('时间线')
         self.scope=('角色',a.project,a.role)

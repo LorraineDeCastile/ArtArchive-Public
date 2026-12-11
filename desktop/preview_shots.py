@@ -52,6 +52,37 @@ def main(out):
 
     pump(4)
     shot('01-作品总览', '预览版主界面：作品总览（合成样例）')
+    # A role's creation record: three whole pictures she chooses. Two made-up earlier stages are derived from the
+    # synthetic finished picture and put in as she would; the finished one is referred to where it is.
+    from PIL import Image, ImageEnhance, ImageFilter
+    from desktop import drive, library, stages
+    works = app.desk
+    covers = [a for a in library.role_covers(works.assets) if a.role and a.path and a.ext == '.png']
+    asset = next(a for a in covers if not works.commercial(a))
+    folder = works.files.catalog.role_path(asset.project, asset.role)
+    mount, role = drive.locate(), '/'.join(folder.split('/')[1:])
+    made = out.parent / 'stage-sample'
+    made.mkdir(exist_ok=True)
+    with Image.open(mount / asset.path) as final:
+        final = final.convert('RGB')
+        ImageEnhance.Color(final.filter(ImageFilter.GaussianBlur(6))).enhance(.35).save(made / 'ChatGPT Image.png')
+        ImageEnhance.Contrast(final.filter(ImageFilter.GaussianBlur(2))).enhance(.8).save(made / 'codex-output.png')
+    stages.place(mount, role, '1', made / 'ChatGPT Image.png')
+    stages.place(mount, role, '2', made / 'codex-output.png')
+    works.current = asset.key
+    works.open_stages(asset)
+    pump(3)
+    shot('19-创作记录-三阶段作品', '私人创作的创作记录：三个关键阶段的完整作品并排显示，由她选择或拖入；完稿直接引用档案中的原图（合成样例）')
+    # A commercial contract project gets no three-stage record: its own folders are shown as she made them.
+    contract = next(a for a in covers if works.commercial(a))
+    works.switch_mode('作品')
+    works.current = contract.key
+    works.role_panel.show(contract)
+    works.open_stages(contract)
+    pump(2)
+    shot('20-商业合同项目-沿用现有目录', '商业合同项目：创作记录沿用她现有的目录，不套用三步记录，不改动任何文件（合成样例）')
+    works.switch_mode('作品')
+    pump(1)
     app.go(STYLE_PAGE)
     pump(3.5)
     desk = app.desk

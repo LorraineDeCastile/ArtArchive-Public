@@ -384,3 +384,140 @@ class PictureAndSource(unittest.TestCase):
             for key in (psd.key,alone.key):
                 desk.current=key;LibraryDesk.open_current(desk)
             self.assertEqual([work() for work in asked],['006 林冲.png','林冲 另一版.psd'])
+
+
+class ThreeStageRecord(unittest.TestCase):
+    """The creation record is three whole pictures she chooses herself; nothing is recognised or paired for her."""
+    def setUp(self):
+        from desktop import stages
+        self.stages=stages
+        self.tmp=TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)/'drive';self.out=Path(self.tmp.name)/'downloads';self.out.mkdir()
+        self.role='水浒传108将/014 武松'
+        self.home=self.root/'04_角色创作档案'/self.role
+        (self.home/'2.创作记录').mkdir(parents=True);(self.home/'1.psd').mkdir()
+        self.final=self.home/'014 武松.png'
+        self.picture(self.final,'gold')
+
+    def picture(self,path,color,size=(60,90)):
+        Image.new('RGB',size,color).save(path);return path
+
+    def test_pictures_are_named_in_order_and_what_is_in_the_archive_is_not_stored_twice(self):
+        stages=self.stages
+        self.assertEqual(stages.folder(self.root,self.role),['04_角色创作档案','水浒传108将','014 武松','2.创作记录','三阶段作品'])
+        self.assertEqual((stages.read(self.root,self.role),stages.stamp(self.root,self.role)),({},0))
+        first=stages.place(self.root,self.role,'1',self.picture(self.out/'ChatGPT Image 12.png','red'))
+        second=stages.place(self.root,self.role,'2',self.picture(self.out/'codex-output.JPG','blue'))
+        third=stages.place(self.root,self.role,'3',self.final)
+        folder=self.home/'2.创作记录'/'三阶段作品'
+        self.assertEqual((first['file'],second['file']),('014 武松_1_GPT初始采用稿.png','014 武松_2_Codex设计修改稿.jpg'))
+        self.assertEqual((third.get('file'),third['ref']),(None,'04_角色创作档案/水浒传108将/014 武松/014 武松.png'))
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),['014 武松_1_GPT初始采用稿.png','014 武松_2_Codex设计修改稿.jpg','三阶段作品.json'],
+                         'her finished work is referred to where it is')
+        kept=stages.read(self.root,self.role)
+        self.assertEqual([stages.picture(self.root,self.role,kept[n]) for n in '123'],
+                         [folder/'014 武松_1_GPT初始采用稿.png',folder/'014 武松_2_Codex设计修改稿.jpg',self.final])
+        self.assertEqual((self.out/'ChatGPT Image 12.png').read_bytes(),(folder/'014 武松_1_GPT初始采用稿.png').read_bytes())
+        self.assertTrue((self.out/'ChatGPT Image 12.png').exists(),'what she chose from stays where it was')
+        # The same picture again: nothing new is stored. Another picture: the earlier file is kept, never replaced.
+        stages.place(self.root,self.role,'1',self.out/'ChatGPT Image 12.png')
+        self.assertEqual(len(list(folder.iterdir())),3)
+        before=(folder/'014 武松_1_GPT初始采用稿.png').read_bytes()
+        other=stages.place(self.root,self.role,'1',self.picture(self.out/'another.png','green'))
+        self.assertEqual(other['file'],'014 武松_1_GPT初始采用稿 (2).png')
+        self.assertEqual((folder/'014 武松_1_GPT初始采用稿.png').read_bytes(),before)
+        self.assertEqual(stages.picture(self.root,self.role,stages.read(self.root,self.role)['1']).name,'014 武松_1_GPT初始采用稿 (2).png')
+        # Left empty on purpose: the record says so and the pictures stay.
+        stages.clear(self.root,self.role,'2')
+        kept=stages.read(self.root,self.role)
+        self.assertTrue(kept['2']['none']);self.assertIsNone(stages.picture(self.root,self.role,kept['2']))
+        self.assertTrue((folder/'014 武松_2_Codex设计修改稿.jpg').exists())
+        self.assertGreater(stages.stamp(self.root,self.role),0)
+
+    def test_only_pictures_are_taken_and_a_missing_one_leaves_the_stage_empty(self):
+        stages=self.stages
+        source=self.home/'1.psd'/'014 武松.psd';source.write_bytes(b'8BPS working file')
+        for bad,words in ((source,'PSD'),(self.out/'missing.png','找不到')):
+            with self.assertRaisesRegex(ValueError,words):stages.place(self.root,self.role,'3',bad)
+        with self.assertRaisesRegex(ValueError,'阶段'):stages.place(self.root,self.role,'4',self.final)
+        with self.assertRaisesRegex(ValueError,'角色目录'):stages.place(self.root,'水浒传108将/999 无此人','1',self.final)
+        self.assertEqual(stages.read(self.root,self.role),{})
+        self.assertFalse((self.home/'2.创作记录'/'三阶段作品').exists(),'nothing is made until she chooses a picture')
+        stages.place(self.root,self.role,'3',self.final)
+        self.final.unlink()                                                # moved away, or not synced to this computer yet
+        self.assertIsNone(stages.picture(self.root,self.role,stages.read(self.root,self.role)['3']))
+        # A record someone damaged is read as empty rather than guessed at.
+        (self.home/'2.创作记录'/'三阶段作品'/'三阶段作品.json').write_text('{not json',encoding='utf-8')
+        self.assertEqual(stages.read(self.root,self.role),{})
+        # A role whose record folder has the older name keeps it.
+        other='水浒传108将/006 林冲';(self.root/'04_角色创作档案'/other/'2.创作档案').mkdir(parents=True)
+        self.assertEqual(stages.folder(self.root,other)[-2:],['2.创作档案','三阶段作品'])
+
+    def test_stage_pictures_stay_out_of_the_gallery_and_never_become_the_cover(self):
+        self.stages.place(self.root,self.role,'1',self.picture(self.out/'014 武松 初稿.png','red',(400,600)))
+        rows,_=library.scan(self.root)
+        self.assertEqual([r['rel'] for r in rows],['04_角色创作档案/水浒传108将/014 武松/014 武松.png'])
+
+    def test_a_commercial_contract_project_keeps_her_own_folders_and_gets_no_three_stage_record(self):
+        """Private creations get the three pictures. A contract project (her 蔡文姬) is shown as she laid it out:
+        nothing in it is named, moved, added or changed."""
+        from desktop import file_catalog as fc
+        from desktop.library_desk import LibraryDesk
+        stages=self.stages
+        self.assertEqual([stages.commercial(*case) for case in (('水浒传108将',False),('三国志',True),('商业约稿',False),('2026委托',False))],
+                         [False,True,True,True])
+        contract='三国志/001蔡文姬';base=self.root/'04_角色创作档案'/contract
+        for folder in ('1.psd','2.创作记录/01_线稿确认','2.创作记录/02_色稿确认','3.交付物件','4.商业授权档案'):(base/folder).mkdir(parents=True)
+        self.picture(base/'2.创作记录'/'01_线稿确认'/'蔡文姬_线稿_v3.png','gray')
+        self.picture(base/'001蔡文姬（定稿）.png','purple')
+        (base/'4.商业授权档案'/'授权合同.pdf').write_bytes(b'%PDF-1.4 contract')
+        # A private role has the same folders by the archive's convention; an empty licence folder is only a template.
+        (self.home/'4.商业授权档案').mkdir();(self.home/'4.商业授权档案'/'desktop.ini').write_text('[.ShellClassInfo]')
+        self.assertEqual((stages.contract(self.root,contract),stages.contract(self.root,self.role)),(True,False))
+        state=lambda:sorted((p.relative_to(base).as_posix(),p.is_dir() or (p.read_bytes(),p.stat().st_mtime_ns)) for p in base.rglob('*'))
+        before=state()
+        for act in (lambda:stages.place(self.root,contract,'1',self.picture(self.out/'gpt.png','red')),
+                    lambda:stages.place(self.root,contract,'3',base/'001蔡文姬（定稿）.png'),
+                    lambda:stages.clear(self.root,contract,'2')):
+            with self.assertRaisesRegex(ValueError,'商业合同项目'):act()
+        self.assertEqual(state(),before)
+        # The window decides from what is already indexed, without reading the Drive again.
+        catalog,_=fc.scan(self.root,fc.Catalog())
+        desk=SimpleNamespace(files=SimpleNamespace(catalog=catalog))
+        role=lambda project,name:SimpleNamespace(project=project,role=name)
+        self.assertEqual((LibraryDesk.commercial(desk,role('三国志','蔡文姬')),LibraryDesk.commercial(desk,role('水浒传108将','武松'))),(True,False))
+        self.assertEqual(LibraryDesk.record_folder(desk,role('三国志','蔡文姬')),'04_角色创作档案/三国志/001蔡文姬/2.创作记录')
+        shown=[];desk=SimpleNamespace(files=desk.files,frame=None,commercial=lambda a:LibraryDesk.commercial(desk,a),
+                                      record_folder=lambda a:LibraryDesk.record_folder(desk,a),folder_view=shown.append)
+        LibraryDesk.open_stages(desk,role('三国志','蔡文姬'))
+        self.assertEqual(shown,['04_角色创作档案/三国志/001蔡文姬/2.创作记录'],'her own folder is opened as it is')
+        self.assertEqual(state(),before)
+
+
+@unittest.skipUnless(__import__('os').name=='nt','dropping files from Explorer is a Windows matter')
+class DroppedPicture(unittest.TestCase):
+    def test_a_file_dropped_on_a_stage_arrives_with_its_whole_path(self):
+        import ctypes,tkinter as tk
+        from ctypes import wintypes
+        from desktop import drops
+        root=tk.Tk();self.addCleanup(root.destroy)
+        canvas=tk.Canvas(root,width=200,height=200);canvas.pack();root.update()
+        got=[]
+        self.assertTrue(drops.accept(canvas,got.append))
+        names=['C:\\Users\\画师\\Downloads\\ChatGPT Image 武松.png','D:\\导出\\二稿.jpg']
+        text=('\0'.join(names)+'\0\0').encode('utf-16-le')
+        head=(20).to_bytes(4,'little')+bytes(12)+(1).to_bytes(4,'little')            # DROPFILES: the list follows, as wide text
+        kernel=ctypes.WinDLL('kernel32');user=ctypes.WinDLL('user32')
+        kernel.GlobalAlloc.restype=kernel.GlobalLock.restype=ctypes.c_void_p
+        kernel.GlobalAlloc.argtypes=(wintypes.UINT,ctypes.c_size_t)
+        kernel.GlobalLock.argtypes=kernel.GlobalUnlock.argtypes=(ctypes.c_void_p,)
+        user.SendMessageW.argtypes=(wintypes.HWND,wintypes.UINT,ctypes.c_void_p,ctypes.c_void_p)
+        block=kernel.GlobalAlloc(0x42,len(head)+len(text))
+        ctypes.memmove(kernel.GlobalLock(block),head+text,len(head)+len(text));kernel.GlobalUnlock(block)
+        user.SendMessageW(canvas.winfo_id(),drops.WM_DROPFILES,block,None)
+        for _ in range(50):
+            root.update()
+            if got:break
+            root.after(20)
+        self.assertEqual(got,[names])
+        canvas.event_generate('<Configure>');root.update()          # every other message still reaches the widget
