@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import unittest.mock
 
-from desktop import drive, preview
+from desktop import arrangement, drive, preview
 from desktop.style import storage
 
 PREVIOUS = '6838c15'        # the commit released as 0.5.1
@@ -47,7 +47,8 @@ class ReleaseMode(unittest.TestCase):
             shutil.rmtree(self.root / added)
 
     def tree(self):
-        return {p.relative_to(self.root).as_posix(): storage.file_hash(p) for p in self.root.rglob('*') if p.is_file()}
+        return {p.relative_to(self.root).as_posix(): storage.file_hash(p) for p in self.root.rglob('*')
+                if p.is_file() and p.name != arrangement.NOTE}
 
     def use_everything(self):
         """One pass through what the owner does in 0.6.0: organize, exemplars, decisions, analysis, rules, packs."""
@@ -99,21 +100,28 @@ class ReleaseMode(unittest.TestCase):
         return json.loads(done.stdout.decode('utf-8'))
 
     def test_after_a_rollback_0_5_1_sees_the_archive_exactly_as_before(self):
+        # A version from before the six folders knows the archive only under its former names, so a rollback
+        # that far first undoes the rearrangement (python -m desktop.arrangement --back).
         sources = self.previous()
         if sources is None:
             self.skipTest('the 0.5.1 commit is not in this checkout')
         from desktop.store import Store
         Store(self.tmp / 'profile').set_theme('奶油樱粉')            # this computer's settings as 0.5.1 left them
+        arrangement.back(self.root)                     # the archive as 0.5.1 left it
         before = self.seen_by_previous(sources)
         self.assertGreater(len(before['files']), 5)
+        arrangement.run(self.root)
+        self.assertTrue(drive.arranged(self.root))
         self.use_everything()
         Store(self.tmp / 'profile').set_pref('skills', 'on')         # a choice only 0.6.0 knows
         tree = self.tree()
-        after = self.seen_by_previous(sources)          # 0.5.1 reading an archive that 0.6.0 has been used on
+        arrangement.back(self.root)
+        after = self.seen_by_previous(sources)          # 0.5.1 reading an archive that today's version has been used on
         self.assertEqual(after.pop('settings')['theme'], before.pop('settings')['theme'], '0.5.1 still reads this computer\'s settings')
         self.assertEqual(after, before, '0.5.1 lists the same roles and files, with no new issues')
-        self.assertEqual(self.tree(), tree, '0.5.1 scanning does not alter what 0.6.0 wrote')
-        # ...and going forward again, 0.6.0 finds its own data intact.
+        # ...and going forward again, today's version finds its own data intact.
+        arrangement.run(self.root)
+        self.assertEqual(self.tree(), tree, 'undoing and repeating the rearrangement loses and alters nothing')
         from desktop.style import bible, collect, layers, model
         self.assertGreater(collect.saved(self.root, preview.SERIES)['counts']['verified'], 5)
         self.assertEqual(len(model.exemplars(self.root, preview.SERIES)), 4)       # three Water Margin roles and 蔡文姬, who shares the library
@@ -157,7 +165,7 @@ class RealLayout(unittest.TestCase):
                                                         'ARTARCHIVE_PREVIEW_SOURCE': '', 'ARTARCHIVE_RUNTIME_ROOT': ''})
         patcher.start(); self.addCleanup(patcher.stop)
         self.series = preview.SERIES
-        for folder in preview.FOLDERS:
+        for folder in drive.CREATIVE + drive.MAINTENANCE:
             (self.root / folder).mkdir(parents=True)
         for number, name in (('006', '林冲'), ('014', '武松')):
             role = self.root / drive.ROLES / self.series / (number + name)
@@ -198,6 +206,27 @@ class RealLayout(unittest.TestCase):
         self.assertEqual(report['structure']['records']['record_files'], 0)
         after = {p.relative_to(self.root).as_posix(): storage.file_hash(p) for p in self.root.rglob('*') if p.is_file()}
         self.assertEqual(after, before, 'the archive is only read')
+
+    def test_check_passes_on_an_archive_that_is_not_rearranged_yet(self):
+        # The release computer checks the real archive before publishing the version that offers the rearrangement.
+        for old, new in drive.FORMER.items():
+            os.rename(self.root / new, self.root / old)
+        for name in drive.RETIRED:
+            (self.root / name).mkdir()
+        copies = self.root / '02_Codex原始记录' / '完整会话'
+        copies.mkdir()
+        (copies / 'session.jsonl').write_bytes(b'x' * 4096)
+        before = {p.relative_to(self.root).as_posix(): storage.file_hash(p) for p in self.root.rglob('*') if p.is_file()}
+        code, report = self.check(self.root)
+        self.assertEqual((code, report['passed'], report['problems']), (0, True, []))
+        self.assertEqual(report['suggested_exemplars'], 2)
+        plan = report['arrangement']
+        self.assertEqual((plan['arranged'], plan['former_names'], plan['conflicts']), (False, True, 0))
+        self.assertEqual(plan['kinds'], {'drop': 5, 'rename': 6, 'retire': 1})
+        self.assertEqual(plan['files_put_away'], 1)
+        after = {p.relative_to(self.root).as_posix(): storage.file_hash(p) for p in self.root.rglob('*') if p.is_file()}
+        self.assertEqual(after, before, 'the archive is only read')
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), sorted((*drive.FORMER, *drive.RETIRED)))
 
     def test_check_reads_existing_records_and_fails_without_any_finished_picture(self):
         sample = self.tmp / 'sample'

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from PIL import Image
-from desktop import contribution_auto as auto,contribution_sources as sources,contribution_analysis as analysis,contributions,history,library
+from desktop import contribution_auto as auto,contribution_sources as sources,contribution_analysis as analysis,contributions,drive,history,library
 
 SID='11111111-1111-4111-8111-111111111111'
 OTHER='22222222-2222-4222-8222-222222222222'
@@ -95,7 +95,7 @@ class ContributionAcceptance(unittest.TestCase):
 
     def test_immutable_archives_dedup_and_revalidation(self):
         with TemporaryDirectory() as tmp:
-            root=Path(tmp);folder=root/'04_角色创作档案'/ROLE/'1.psd';folder.mkdir(parents=True)
+            root=Path(tmp);folder=root/'01_角色创作档案'/ROLE/'1.psd';folder.mkdir(parents=True)
             current=folder/'001蔡文姬.png';current.write_bytes(image(change=True))
             p=root/('rollout-'+SID+'.jsonl')
             source(p,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image()),
@@ -118,7 +118,7 @@ class ContributionAcceptance(unittest.TestCase):
 
     def test_missing_source_link_and_safe_paths(self):
         with TemporaryDirectory() as tmp:
-            root=Path(tmp);(root/'04_角色创作档案'/ROLE).mkdir(parents=True)
+            root=Path(tmp);(root/'01_角色创作档案'/ROLE).mkdir(parents=True)
             contributions.link(root,'owner',SID,ROLE)
             contributions.link(root,'owner',SID,ROLE)
             self.assertEqual(len(contributions.links(root,'owner')),1)
@@ -126,16 +126,7 @@ class ContributionAcceptance(unittest.TestCase):
             doc,_=contributions.process(root,'owner',ROLE,{SID:[]},[],catalog(),MemoryStore())
             self.assertEqual(doc['missing_sessions'],[SID])
             self.assertEqual(doc['statistics']['effective'],0)
-            with self.assertRaises(ValueError):contributions.immutable(root,['04_角色创作档案','..','bad'],b'bad')
-
-    def test_original_backup_requires_explicit_entry_point_and_reuses_bytes(self):
-        with TemporaryDirectory() as tmp:
-            root=Path(tmp);p=root/('rollout-'+SID+'.jsonl')
-            source(p,[message('蔡文姬的衣袖请按我的标注调整',image())])
-            target=contributions.backup_original(root,'owner',p,SID)
-            self.assertEqual(target.read_bytes(),p.read_bytes())
-            self.assertEqual(contributions.backup_original(root,'owner',p,SID),target)
-            with self.assertRaises(ValueError):contributions.backup_original(root,'owner',p,OTHER)
+            with self.assertRaises(ValueError):contributions.immutable(root,['01_角色创作档案','..','bad'],b'bad')
 
     def test_multiple_ids_and_metadata_search(self):
         self.assertEqual(sources.identifiers(SID+' '+SID+' '+OTHER),sorted([SID,OTHER]))
@@ -150,7 +141,8 @@ class Sessions:
     def setUp(self):
         self.tmp=TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)/'drive';self.local=Path(self.tmp.name)/'sessions';self.local.mkdir()
-        for role in (WATER+'/014 武松',WATER+'/006 林冲','三国志/001蔡文姬'):(self.root/'04_角色创作档案'/role).mkdir(parents=True)
+        for role in (WATER+'/014 武松',WATER+'/006 林冲','三国志/001蔡文姬'):(self.root/'01_角色创作档案'/role).mkdir(parents=True)
+        for name in drive.SIX:(self.root/name).mkdir(exist_ok=True)
         self.catalog=history.Catalog(dict(projects=[dict(id='p',name='三国志'),dict(id='q',name='封神榜')],characters=[
             dict(id='c',project_id='p',name='蔡文姬',code='001',aliases=[]),dict(id='d',project_id='q',name='哪吒',code='001',aliases=[])]))
         self.store=MemoryStore()
@@ -247,8 +239,8 @@ class AutomaticLinks(Sessions,unittest.TestCase):
         self.assertEqual(auto.pending(self.store,'owner'),{})
 
     def test_only_a_role_that_cannot_be_placed_waits_for_the_owner(self):
-        (self.root/'04_角色创作档案'/'封神榜'/'001哪吒').mkdir(parents=True)
-        (self.root/'04_角色创作档案'/WATER/'114 武松').mkdir()
+        (self.root/'01_角色创作档案'/'封神榜'/'001哪吒').mkdir(parents=True)
+        (self.root/'01_角色创作档案'/WATER/'114 武松').mkdir()
         rows=[self.session(SID,[message('ArtArchive 软件的备份目录整理一下'),message('云端归档的文件夹再核对'),
                                 message('顺便看看林冲',image())]),                          # mostly software and filing
               self.session(OTHER,[message('哪吒的混天绫请按我的标注调整',image('white')),
@@ -265,10 +257,6 @@ class AutomaticLinks(Sessions,unittest.TestCase):
         self.assertEqual((other['people'],other['roles']),(['哪吒'],['封神榜/001哪吒']))
         self.assertEqual(other['summary'],'哪吒的混天绫请按我的标注调整','her first request about that role')
         self.assertEqual(sources.read_picture(other['picture']),image('red'),'the newest picture of that part')
-        from desktop.contribution_dialog import card_text
-        heading,said=card_text(other)
-        self.assertEqual((heading,said),('提到 哪吒','2026-12-02　哪吒的混天绫请按我的标注调整'))
-        self.assertNotIn(OTHER[:8],heading+said,'no session ID on the card')
         # She says one is not to be filed, files the other: neither comes back, here or after the next check.
         auto.settle(self.store,'owner',FOURTH,ignored=True)
         contributions.link(self.root,'owner',OTHER,'封神榜/001哪吒');auto.settle(self.store,'owner',OTHER)
@@ -306,11 +294,11 @@ class AutomaticLinks(Sessions,unittest.TestCase):
 
     def test_a_role_without_a_folder_is_not_asked_about(self):
         import shutil
-        shutil.rmtree(self.root/'04_角色创作档案'/'三国志')
+        shutil.rmtree(self.root/'01_角色创作档案'/'三国志')
         row=self.session(SID,[message('蔡文姬的衣袖请按我的标注调整',image())])
         auto.run(self.root,'owner',[row],self.catalog,self.store)
         self.assertEqual(auto.waiting(self.store,'owner',self.root,self.catalog,[row]),[],'nowhere to file it yet')
-        (self.root/'04_角色创作档案'/'三国志'/'001蔡文姬').mkdir(parents=True)
+        (self.root/'01_角色创作档案'/'三国志'/'001蔡文姬').mkdir(parents=True)
         self.assertEqual(auto.run(self.root,'owner',[row],self.catalog,self.store),[(SID,'三国志/001蔡文姬')],'filed once its folder exists')
         self.assertEqual(auto.pending(self.store,'owner'),{})
 
@@ -330,7 +318,7 @@ class AutomaticLinks(Sessions,unittest.TestCase):
         Path(row['paths'][0]).rename(self.local/('rollout-'+OTHER+'.jsonl'))
         wrong=dict(row,id=OTHER,paths=[str(self.local/('rollout-'+OTHER+'.jsonl'))])
         self.assertEqual(auto.run(self.root,'owner',[wrong],self.catalog,self.store),[])
-        (self.root/'04_角色创作档案'/WATER/'114 武松').mkdir()
+        (self.root/'01_角色创作档案'/WATER/'114 武松').mkdir()
         good=self.session(THIRD,[message('武松的披风请按我的标注调整，保留虎皮纹理',image())])
         self.assertEqual(auto.run(self.root,'owner',[good],self.catalog,self.store),[])
         self.assertEqual(auto.pending(self.store,'owner'),{THIRD:['武松']})
@@ -338,7 +326,7 @@ class AutomaticLinks(Sessions,unittest.TestCase):
 
     def test_copies_that_exist_only_on_the_drive_are_not_read(self):
         row=self.session(SID,[message('武松的披风请按我的标注调整，保留虎皮纹理',image())])
-        backup=self.root/'02_Codex原始记录'/Path(row['paths'][0]).name;backup.parent.mkdir(parents=True)
+        backup=self.root/'02_美术风格库'/Path(row['paths'][0]).name;backup.parent.mkdir(parents=True,exist_ok=True)
         Path(row['paths'][0]).rename(backup)
         self.assertEqual(auto.run(self.root,'owner',[dict(row,paths=[str(backup)])],self.catalog,self.store),[])
         self.assertEqual(self.store.get(auto.key('owner'))['states'],{})
@@ -431,14 +419,14 @@ class ImportedSession(Sessions,unittest.TestCase):
 
     def test_what_she_is_told_names_roles_and_series_and_asks_for_nothing_else(self):
         from desktop.contribution_dialog import import_report
-        (self.root/'04_角色创作档案'/WATER/'106 林冲').mkdir()                  # two folders: only this one waits for her
+        (self.root/'01_角色创作档案'/WATER/'106 林冲').mkdir()                  # two folders: only this one waits for her
         row=self.session(OTHER,[message('林冲的盔甲按我的要求调整，保留磨损'),message('以后所有角色都要保留手绘笔触，不要抹平')])
         told=import_report(auto.adopt(self.root,'owner',row,self.catalog,self.store))
-        self.assertIn('没有读到针对某个已建档角色的创作要求',told);self.assertIn('系列通用：1条',told);self.assertIn('林冲有多个目录',told)
+        self.assertIn('没有读到针对某个已建档角色的创作要求',told);self.assertIn('系列通用：1条',told);self.assertIn('没有归到具体角色：林冲（有多个目录或属于其他系列）',told)
         self.assertEqual(auto.pending(self.store,'owner'),{OTHER:['林冲']})
         told=import_report(auto.adopt(self.root,'owner',self.row,self.catalog,self.store))
         self.assertIn('武松（3段要求）、蔡文姬（1段要求）',told);self.assertIn('系列通用：2条',told)
-        self.assertIn('创作记录只记你自己的发言',told);self.assertNotIn(SID,told)
+        self.assertIn('会话原件没有被复制、移动或修改',told);self.assertNotIn(SID,told)
 
 AI=lambda text,stamp:message(text,stamp=stamp,role='assistant')
 
@@ -520,7 +508,7 @@ class WholeConversation(Sessions,unittest.TestCase):
         from desktop.style import collect,material
         auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
         memory=self.store.get(auto.key('owner'));memory['whole']=[SID];self.store.set(auto.key('owner'),memory)      # as 0.6.4 kept it
-        for path in (self.root/'02_Codex原始记录'/'ArtArchive会话索引'/contributions.owner_key('owner')/'imported').iterdir():path.unlink()
+        for path in (self.root/'02_美术风格库'/'会话学习资料'/contributions.owner_key('owner')/'imported').iterdir():path.unlink()
         self.assertEqual(contributions.imported(self.root,'owner'),{})
         auto.run(self.root,'owner',[self.row],self.catalog,self.store)             # the background check: no click of hers
         self.assertEqual(len(contributions.imported(self.root,'owner')[SID]['dialogue']),4)
@@ -537,7 +525,7 @@ class WholeConversation(Sessions,unittest.TestCase):
         path=Path(self.row['paths'][0])
         path.write_text(path.read_text(encoding='utf-8')+json.dumps(AI(self.OPEN,'2026-10-01T08:12:00Z'),ensure_ascii=False)+'\n',encoding='utf-8')
         auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
-        files=lambda:sorted(p.name for p in (self.root/'02_Codex原始记录').rglob('*.json'))
+        files=lambda:sorted(p.name for p in (self.root/'02_美术风格库'/'会话学习资料').rglob('*.json'))
         first=contributions.imported(self.root,'owner')[SID]
         open_id=first['dialogue'][-1]['id']
         self.assertEqual((first['dialogue'][-1]['state'],first['dialogue'][-1]['reply']),('unverified',''),'she has not answered it yet')
@@ -621,6 +609,13 @@ class WholeConversation(Sessions,unittest.TestCase):
             found=release_check.rehearse(self.root,Namespace(session=SID,expect=['武松']),scratch)
         self.assertEqual((found.get('stage'),found.get('roles_filed'),found.get('expected'),found.get('error')),('done',1,{'武松':'filed'},None))
         self.assertEqual(found['import_twice']['files_after_first'],found['import_twice']['files_after_second'])
+        # The same on an archive that is not rearranged yet: the process that reads it uses the former names.
+        for old,new in drive.FORMER.items():(self.root/new).rename(self.root/old)
+        again=Path(self.tmp.name)/'scratch-former';again.mkdir()
+        with mock.patch.dict(os.environ,USERPROFILE=str(home)):
+            found=release_check.rehearse(self.root,Namespace(session=SID,expect=['武松']),again)
+        self.assertEqual((found.get('stage'),found.get('roles_filed'),found.get('expected'),found.get('error')),('done',1,{'武松':'filed'},None))
+        self.assertFalse(any((self.root/name).exists() for name in drive.SIX),'nothing is made under today\'s names')
 
 class AskedElsewhere(Sessions,unittest.TestCase):
     """She types the ID or title wherever she is; the computer holding the original imports it in the background."""
@@ -633,7 +628,7 @@ class AskedElsewhere(Sessions,unittest.TestCase):
             message('对，就按这个方向修改',stamp='2026-10-01T08:20:00Z')])
         self.row['title']='分析图片美术优缺点'
         self.other=self.session(OTHER,[message('整理一下项目排期表格')])
-        self.files=lambda:sorted(p.name for p in (self.root/'02_Codex原始记录').rglob('*.json'))
+        self.files=lambda:sorted(p.name for p in (self.root/'02_美术风格库'/'会话学习资料').rglob('*.json'))
 
     def at(self,name):
         from desktop import contribution_requests as requests
@@ -656,7 +651,7 @@ class AskedElsewhere(Sessions,unittest.TestCase):
         self.assertIn('已经查过、没有这个会话原件的电脑：OFFICE',request_report([waiting])[0])
         self.assertEqual(contributions.links(self.root,'owner'),[])
         # A copy on the Drive is not an original this computer holds: reading it would pull it through the Drive.
-        copied=dict(self.row,paths=[str(self.root/'02_Codex原始记录'/'x.jsonl')])
+        copied=dict(self.row,paths=[str(self.root/'02_美术风格库'/'x.jsonl')])
         with self.at('LAPTOP'):self.assertEqual(requests.serve(self.root,'owner',[copied],self.catalog,MemoryStore()),[])
         with self.at('HOME'):
             made=requests.serve(self.root,'owner',[self.other,self.row],self.catalog,self.store)
@@ -677,7 +672,7 @@ class AskedElsewhere(Sessions,unittest.TestCase):
         self.assertEqual(sorted(p.read_bytes() for p in self.local.iterdir()),before)      # the original is only read
         # The release check counts what real imports left, so the result on her archive is seen without her help.
         from maintenance import release_check
-        self.assertEqual(release_check.imports(self.root/'02_Codex原始记录'/'ArtArchive会话索引'),dict(
+        self.assertEqual(release_check.imports(self.root/'02_美术风格库'/'会话学习资料'),dict(
             imported_sessions=[dict(form=2,readings=1,own_words_about_series=1,ai_replies=dict(confirmed=1),ai_replies_left_out=0,roles_linked=1)],
             import_requests=dict(asked=1,absent=2,done=1)))
 
@@ -749,7 +744,7 @@ class SeveralComputers(Sessions,unittest.TestCase):
                                          refused=contributions.index(self.root,'owner')[1].get(ROLE,()))
 
     def stored(self):
-        return sorted((self.root/'04_角色创作档案'/ROLE/'2.创作档案'/'人工设计贡献'/contributions.owner_key('owner')/'versions').glob('*.json'))
+        return sorted((self.root/'01_角色创作档案'/ROLE/'2.创作档案'/'人工设计贡献'/contributions.owner_key('owner')/'versions').glob('*.json'))
 
     def test_a_computer_without_the_session_writes_nothing_and_still_shows_the_record(self):
         row=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image())])
@@ -763,7 +758,7 @@ class SeveralComputers(Sessions,unittest.TestCase):
 
     def test_the_work_is_read_only_when_something_changed_and_only_where_a_session_is_held(self):
         from unittest import mock
-        folder=self.root/'04_角色创作档案'/ROLE/'1.psd';folder.mkdir(parents=True)
+        folder=self.root/'01_角色创作档案'/ROLE/'1.psd';folder.mkdir(parents=True)
         current=folder/'001蔡文姬.png';current.write_bytes(image(change=True))
         row=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image()),
                               message('我改了一版衣袖边缘，请保留我画过的位置',image(change=True),'2026-11-13T09:00:00Z')])
@@ -845,7 +840,7 @@ class SeveralComputers(Sessions,unittest.TestCase):
         self.assertEqual(self.stored(),files,'none of this wrote a version')
 
     def test_a_check_against_an_earlier_state_of_the_work_is_not_claimed_as_confirmed(self):
-        folder=self.root/'04_角色创作档案'/ROLE/'1.psd';folder.mkdir(parents=True)
+        folder=self.root/'01_角色创作档案'/ROLE/'1.psd';folder.mkdir(parents=True)
         current=folder/'001蔡文姬.png';current.write_bytes(image(change=True))
         first=self.session(SID,[message('蔡文姬的衣袖边缘，请调整颜色并保留结构',image()),
                                 message('我改了一版衣袖边缘，请保留我画过的位置',image(change=True),'2026-11-13T09:00:00Z')])
@@ -872,53 +867,46 @@ class PrefStore(MemoryStore):
     def pref(self):return self.data.get('pref',{})
 
 class MonitorFlow(Sessions,unittest.TestCase):
-    def test_new_session_reaches_the_role_record_and_the_style_library_without_a_click(self):
+    def test_nothing_is_recognised_or_filed_by_itself_and_what_she_imported_is_read_on(self):
         from unittest import mock
         from desktop import contribution_monitor as monitor
         from desktop.style import collect
         home=Path(self.tmp.name)/'home';sessions=home/'.codex/sessions';sessions.mkdir(parents=True)
         self.local=sessions
-        self.session(SID,[message('武松的披风请按我的标注调整，保留虎皮纹理',image()),
-                          message('接着做蔡文姬，衣袖请按我的标注调整，保留飘动的走向',image('red'))])
-        (self.root/'04_角色创作档案'/WATER/'106 林冲').mkdir()                  # two folders: this role has to be placed by her
-        self.session(OTHER,[message('林冲的盔甲请按我的标注调整，保留磨损',image())])
+        folder=self.root/'01_角色创作档案'/WATER/'014 武松'
+        (folder/'014 武松.psd').write_bytes(b'8BPS a working file nobody opens');(folder/'014 武松.png').write_bytes(image())
+        self.session(SID,[message('武松的披风请按我的标注调整，保留虎皮纹理',image())])
+        row=self.session(OTHER,[message('这个系列统一用电影感的写实光影，不要卡通化',stamp='2026-10-01T08:00:00Z')])
+        before={p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         hands=Hands();cloud=type('Cloud',(),dict(session=dict(owner='owner')))()
-        known=dict(projects=[dict(id='p',name='三国志')],characters=[dict(id='c',project_id='p',name='蔡文姬',code='001',aliases=[])])
-        app=type('App',(),dict(root=hands,status=hands,cloud=cloud,online=True,paused=False,snapshot=known,store=PrefStore()))()
-        with mock.patch.object(Path,'home',return_value=home),mock.patch.object(monitor.drive,'locate',return_value=self.root), \
-             mock.patch.object(monitor.library,'scan',wraps=library.scan) as listed:
+        app=type('App',(),dict(root=hands,status=hands,cloud=cloud,online=True,paused=False,snapshot={},store=PrefStore()))()
+        def check():
             watch=monitor.ContributionMonitor(app)
-            watch.start();watch.future.result(timeout=60);watch.poll()
-            role=WATER+'/014 武松'
-            self.assertIn('会话自动归入 2 个角色（014 武松、001蔡文姬）',hands.text)
-            self.assertIn('1 个会话待确认角色',hands.text)
-            self.assertEqual(watch.pending,1,'what the top bar shows: only what really needs her')
-            self.assertEqual([r['instruction'] for r in watch.docs[role]['records']],['武松的披风请按我的标注调整，保留虎皮纹理'])
-            saved=collect.saved(self.root,WATER)
-            self.assertIn('武松的披风请按我的标注调整',json.dumps(saved,ensure_ascii=False))
-            # Water Margin and Three Kingdoms share one character-illustration style library.
-            from desktop.style import model
-            self.assertIn('接着做蔡文姬，衣袖请按我的标注调整',json.dumps(saved,ensure_ascii=False))
-            self.assertEqual((model.series_names(self.root),model.home(self.root,'三国志'),model.family(self.root,WATER)),
-                             ([WATER],WATER,[WATER,'三国志']))
-            self.assertFalse((self.root/'10_系列风格库'/'三国志').exists(),'no second library is kept beside it')
-            self.assertNotIn('风格库整理稍后重试',hands.text)
-            self.assertEqual(model.role_dossier(self.root,'三国志/001蔡文姬').parent.parent.name,WATER)
-            # Switched off on this computer: a later session is left for the owner.
-            app.store.data['pref']=dict(auto_link='off')
-            self.session(THIRD,[message('林冲的枪缨请按我的标注调整，保留红色',image())])
-            (self.root/'04_角色创作档案'/role/'014 武松.png').write_bytes(image())
-            watch.start();watch.future.result(timeout=60);watch.poll()
-            self.assertEqual({d['session'] for d in contributions.links(self.root,'owner')},{SID})
-            watch.start();watch.future.result(timeout=60);watch.poll()
-            self.assertEqual([len(call.args[1]) for call in listed.call_args_list],[0,0,1],
-                             'the archive listing is kept between checks, so a file that did not change is not opened again')
-            # The automatic link was wrong: taken back, it leaves the role's record and the style library by itself.
-            contributions.dismiss(self.root,'owner',SID,role)
-            watch.start();watch.future.result(timeout=60);watch.poll()
-            self.assertIsNone(watch.document(role))
-            self.assertNotIn('武松的披风请按我的标注调整',json.dumps(collect.saved(self.root,WATER),ensure_ascii=False))
-            watch.pool.shutdown(wait=True)
+            watch.start();watch.future.result(timeout=60);watch.poll();watch.pool.shutdown(wait=True)
+            return watch
+        with mock.patch.object(Path,'home',return_value=home),mock.patch.object(monitor.drive,'locate',return_value=self.root), \
+             mock.patch.object(library,'preview',side_effect=AssertionError('no picture or PSD is opened in the background')), \
+             mock.patch.object(contributions,'process',side_effect=AssertionError('no record is worked out by itself')):
+            watch=check()
+            self.assertEqual((hands.text,watch.docs,contributions.links(self.root,'owner')),('',{},[]))
+            self.assertEqual({p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file()},before,
+                             'the archive is left as it was: nothing linked, copied or written')
+            self.assertEqual(app.store.get(auto.key('owner'),{}).get('states',{}),{},'no session of this computer was opened')
+            # She imports one herself: its words reach the style library, and the session is read on afterwards.
+            auto.adopt(self.root,'owner',row,history.Catalog({}),app.store)
+            check()
+            self.assertIn('电影感的写实光影',json.dumps(collect.saved(self.root,WATER),ensure_ascii=False))
+            path=Path(row['paths'][0])
+            path.write_text(path.read_text(encoding='utf-8')+json.dumps(message('以后所有角色的盔甲都要保留磨损的质感，不要做新',stamp='2026-10-02T08:01:00Z'),ensure_ascii=False)+'\n',encoding='utf-8')
+            with mock.patch.object(auto,'HOLD',0):check()
+            self.assertIn('以后所有角色的盔甲都要保留磨损的质感，不要做新',[s['text'] for s in contributions.imported(self.root,'owner')[OTHER]['statements']])
+            self.assertEqual(set(app.store.get(auto.key('owner'))['states']),{OTHER},'only the session she imported is read')
+            self.assertEqual(contributions.links(self.root,'owner'),[])
+        # An archive that is half rearranged is left alone until the rearrangement is finished.
+        (self.root/'04_角色创作档案').mkdir()
+        with mock.patch.object(Path,'home',return_value=home),mock.patch.object(monitor.drive,'locate',return_value=self.root), \
+             mock.patch.object(monitor.contribution_sources,'discover',side_effect=AssertionError('not looked at')):
+            check()
 
     def test_an_import_asked_for_elsewhere_is_done_filed_and_reported_without_a_click(self):
         from unittest import mock
@@ -951,8 +939,7 @@ class MonitorFlow(Sessions,unittest.TestCase):
         self.assertEqual((watch.news,requests.unsent(desk.store,'owner'),[i['state'] for i in requests.listing(self.root,'owner')]),([],[],['waiting']))
         watch,hands=at_home()
         self.assertIn('已按OFFICE的要求导入 「分析图片美术优缺点」',hands.text)
-        role=WATER+'/014 武松'
-        self.assertEqual([r['instruction'] for r in watch.docs[role]['records']],['武松的眼神要更凶狠，五官再立体一些，按我的要求修改','对，就按这个方向修改'])
+        self.assertEqual(watch.docs,{},'no record is worked out for a role in the background any more')
         self.assertIn('电影感的写实光影',json.dumps(collect.saved(self.root,WATER),ensure_ascii=False))
         self.assertEqual([n['state'] for n in material.saved(self.root,WATER)['items']],['confirmed'])
         self.assertEqual(watch.news,[],'the computer that did it has nothing to be told')
@@ -962,67 +949,9 @@ class MonitorFlow(Sessions,unittest.TestCase):
         desk.store.set(requests.seen_key('owner'),[item['id'] for item in watch.news])
         self.assertEqual(at_office()[0].news,[])
 
-    def test_a_lightweight_computer_files_its_sessions_like_any_other_and_reads_no_psd(self):
-        from unittest import mock
-        from desktop import contribution_monitor as monitor
-        home=Path(self.tmp.name)/'home';sessions=home/'.codex/sessions';sessions.mkdir(parents=True)
-        self.local=sessions
-        wu=WATER+'/014 武松';lin=WATER+'/006 林冲'
-        folder=self.root/'04_角色创作档案'/wu/'1.psd';folder.mkdir()
-        (folder/'014 武松.psd').write_bytes(b'8BPS a working file nobody opens');(folder/'014 武松.png').write_bytes(image(change=True))
-        (self.root/'04_角色创作档案'/lin/'006 林冲.psd').write_bytes(b'8BPS no PNG exported yet')
-        self.session(SID,[message('武松的披风边缘，请调整颜色并保留结构',image()),
-                          message('我改了一版披风边缘，请保留我画过的位置',image(change=True),'2026-11-13T09:00:00Z')])
-        self.session(OTHER,[message('林冲的盔甲请按我的标注调整，保留磨损',image())])
-        # A session another computer holds and linked: only its copy on the Drive can be seen from here.
-        self.local=self.root/'02_Codex原始记录';self.local.mkdir()
-        self.session(THIRD,[message('武松的戒刀请按我的标注调整，保留缺口',image('red'))])
-        contributions.link(self.root,'owner',THIRD,wu)
-        cloud=type('Cloud',(),dict(session=dict(owner='owner')))()
-        def check(light,device):
-            store=PrefStore();store.light=light;hands=Hands();opened=[];real=library.preview
-            def preview(asset,*rest,**more):
-                if asset.ext in library.LAYERED:opened.append(asset.name)
-                return real(asset,*rest,**more)
-            app=type('App',(),dict(root=hands,status=hands,cloud=cloud,online=True,paused=False,snapshot={},store=store))()
-            with mock.patch.object(monitor.library,'preview',preview),mock.patch.object(monitor.contributions.platform,'node',return_value=device):
-                watch=monitor.ContributionMonitor(app)
-                watch.start();watch.future.result(timeout=60);watch.poll();watch.pool.shutdown(wait=True)
-            return watch,hands.text,opened
-        with mock.patch.object(Path,'home',return_value=home),mock.patch.object(monitor.drive,'locate',return_value=self.root):
-            laptop,said,opened=check(True,'laptop')
-            # Recognised and filed exactly as on the other computers: no "lightweight" way of doing it.
-            self.assertIn('会话自动归入 2 个角色（014 武松、006 林冲）',said)
-            self.assertNotIn('显示其他电脑整理',said)
-            self.assertEqual({(d['session'],d['role']) for d in contributions.links(self.root,'owner') if d.get('auto')},{(SID,wu),(OTHER,lin)})
-            doc=laptop.docs[wu]
-            self.assertEqual((doc['current']['basis'],doc['current']['sha256'],doc['statistics']['effective']),
-                             ('当前 PNG',analysis.digest(image(change=True)),1),'the exported PNG is what the work is checked against')
-            self.assertEqual([f['path'].rsplit('/',1)[-1] for f in doc['current']['files']],['014 武松.png'])
-            self.assertEqual(opened,[],'no PSD is read on a lightweight computer')
-            self.assertEqual(laptop.docs[lin]['current'],dict(reason=contributions.LIGHT_NOTE,files=[]))
-            self.assertEqual((laptop.docs[lin]['statistics']['effective'],len(laptop.docs[lin]['records'])),(0,1),'kept, and claimed only once it can be checked')
-            self.assertEqual(([s['session'] for s in doc['sources']],doc['missing_sessions']),([SID],[THIRD]),
-                             'a copy held by another computer is not pulled through the Drive')
-            # An ordinary computer, same archive: the same PNG; a PSD is read only for the role that has no PNG.
-            desk,said,opened=check(False,'desk')
-            self.assertEqual((desk.docs[wu]['current']['basis'],desk.docs[wu]['current']['sha256']),('当前 PNG',doc['current']['sha256']))
-            self.assertEqual(opened,['006 林冲.psd'])
-            self.assertEqual(sorted(s['session'] for s in desk.docs[wu]['sources'] if s['device']=='desk'),[SID,THIRD])
-
 class SessionWindow(unittest.TestCase):
-    """The session window says what each line is and what the owner can do with it on this computer."""
-    def test_each_line_says_where_the_original_is_and_what_is_missing(self):
-        from desktop.contribution_dialog import shown_state,shown_title
-        here=dict(id=SID,title='武松披风',paths=['x.jsonl']);away=dict(id=OTHER,title='蔡文姬',paths=[])
-        self.assertEqual(shown_state(here,[],None),'未关联 · 本机可读取')
-        self.assertEqual(shown_state(away,[],None),'未关联 · 原件在其他电脑')
-        self.assertEqual(shown_state(here,[],['武松','林冲']),'待确认 · 提到 武松、林冲')
-        self.assertEqual(shown_state(here,[(WATER+'/014 武松',True)],None),'已自动关联 · 014 武松')
-        self.assertEqual(shown_state(away,[('三国/001蔡文姬',False)],None),'已关联 · 001蔡文姬 · 原件在其他电脑')
-        # Linked long ago without a role: said plainly; once a role is chosen the empty link no longer shows.
-        self.assertEqual(shown_state(here,[('',False)],None),'已关联 · 还没有指定角色')
-        self.assertEqual(shown_state(here,[('',False),(WATER+'/014 武松',False)],None),'已关联 · 014 武松')
+    def test_a_session_without_a_title_is_named_by_its_time(self):
+        from desktop.contribution_dialog import shown_title
         name='rollout-2026-11-17T23-35-43-01a1ea26-55f8-7dd3-afe0-68a2928c2601.jsonl'
         self.assertEqual(shown_title(dict(id='x',title=name)),'未命名会话（2026-11-17 23:35）')
         self.assertEqual(shown_title(dict(id='x',title='武松披风')),'武松披风')

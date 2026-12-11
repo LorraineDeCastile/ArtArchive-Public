@@ -58,7 +58,6 @@ def identifiers(value):
 
 def roots(mount=None):
     result=[Path.home()/'.codex/sessions',Path.home()/'.codex/archived_sessions']
-    if mount:result.append(mount/drive.CODEX)
     return [p for p in result if p.is_dir() and not linked(p)]
 
 def discover(mount=None,extra=()):

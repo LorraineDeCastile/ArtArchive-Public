@@ -15,7 +15,17 @@ from PIL import Image, ImageOps
 from desktop import drive, library
 from desktop.local import linked
 
-INTERNAL={drive.SOFTWARE.casefold(),'09_软件开发档案'}
+INTERNAL={name.casefold() for name in drive.MAINTENANCE}
+# What the program keeps for itself inside the folders she browses: not part of the daily list of art files.
+OWN={drive.RENAMES,'三阶段作品.json','人工设计贡献',drive.TODAY_LEARNING[1],'artarchive-preview.id'}
+GROUPS=('创作资料','软件维护')
+LOCKED_NOTE='软件维护目录 · 已锁定\n\n由 ArtArchive 自行管理：自动更新、备份和恢复照常进行。\n\n日常文件管理里不能打开、移动、改名或删除。'
+
+
+def locked(rel):
+    """One of the three folders the program keeps (database backups, the program, its development archive):
+    listed as one greyed row, never entered from the file page."""
+    return bool(rel) and rel.split('/')[0].casefold() in INTERNAL
 PRIVATE='.artarchive-png'
 VIDEOS={'.mp4','.mov','.m4v','.avi','.wmv','.mkv','.webm','.mpeg','.mpg','.mts','.m2ts'}
 SHEETS={'.xlsx','.xlsm','.xls','.xlsb','.csv','.ods'}
@@ -38,7 +48,8 @@ def category(path):
 
 def allowed(rel):
     parts=rel.split('/')
-    if parts[0].casefold() in INTERNAL:return False
+    if parts[0].casefold() in INTERNAL and len(parts)>1:return False      # the row itself is listed; nothing below it
+    if any(p in OWN for p in parts):return False
     return all(0<len(p)<=255 and p not in ('.','..') and not PureWindowsPath(p).is_reserved()
                and not re.search(r'[<>:"/\\|?*\x00-\x1f]',p) and p[-1] not in '. '
                and p.casefold()!=PRIVATE and not p.startswith('.aa-') for p in parts)
@@ -151,7 +162,7 @@ def scan(root,previous):
                 row=Entry(rel,folder,info.st_mtime_ns,0 if folder else info.st_size)
                 old=previous.entries.get(rel)
                 entries[rel]=old if row==old else row
-                if folder:walk(item.path,rel)
+                if folder and not locked(rel):walk(item.path,rel)
             except OSError:issues.append(rel)
     walk(root,'')
     return Catalog(entries.values()),issues

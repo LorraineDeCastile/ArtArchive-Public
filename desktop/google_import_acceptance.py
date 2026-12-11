@@ -18,9 +18,9 @@ def test_link_and_public_listing():
 
 def test_incremental_and_new_revision(tmp_path,stack):
     root=tmp_path/'library'
-    roles=root/'04_角色创作档案'/archive.SERIES
+    roles=root/'01_角色创作档案'/archive.SERIES
     roles.mkdir(parents=True)
-    marker=root/'08_软件程序/程序运行组件/library.id'
+    marker=root/'05_软件程序/程序运行组件/library.id'
     marker.parent.mkdir(parents=True)
     marker.write_text(archive.LIBRARY,encoding='ascii')
     stack.enter_context(patch.object(archive.drive,'locate',lambda:root))

@@ -60,7 +60,7 @@ def measure(image):
 def for_work(root, series, relative):
     """Measure one archive image, cached by content hash under the series library."""
     if relative.split('/')[0] not in model.EXEMPLAR_AREAS:
-        raise ValueError('只测量角色创作档案或参考素材中的图像')
+        raise ValueError('只测量角色创作档案中的图像')
     path = drive.resolve(root, relative.split('/'), reading=True)
     digest = storage.file_hash(path)
     parts = [*model.library(root, series), 'metrics', 'works', f'{digest}-v{VERSION}.json']

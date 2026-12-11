@@ -50,14 +50,14 @@ def link(root,owner,sid,role='',adapter='codex',title='',auto=False):
     doc=dict(schema=SCHEMA,owner=owner_key(owner),session=sid.lower(),role=role,adapter=adapter,title=title[:200])
     if auto:doc['auto']=True
     data=packed(doc)
-    immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
+    immutable(root,[*drive.LEARNING,owner_key(owner),sha256(data).hexdigest()+'.json'],data)
     return doc
 
 def dismiss(root,owner,sid,role):
     """Take back an automatic link. The link file stays; this note makes every device ignore it."""
     doc=dict(schema=DISMISSED,owner=owner_key(owner),session=sid.lower(),role=role)
     data=packed(doc)
-    immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
+    immutable(root,[*drive.LEARNING,owner_key(owner),sha256(data).hexdigest()+'.json'],data)
     return doc
 
 def keep_general(root,owner,sid,series,title,statements,offset,dialogue=(),left_out=0,since=0):
@@ -74,12 +74,12 @@ def keep_general(root,owner,sid,series,title,statements,offset,dialogue=(),left_
                             state=d['state'],reply=d.get('reply','')[:400]) for d in dialogue],left_out=left_out)
     if since:doc['since']=since
     data=packed(doc)
-    immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),'imported',sha256(data).hexdigest()+'.json'],data)
+    immutable(root,[*drive.LEARNING,owner_key(owner),'imported',sha256(data).hexdigest()+'.json'],data)
     return doc
 
 def imported_names(root,owner):
     """The file names of the imported records, without opening them: they change when something was imported."""
-    folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),'imported'],reading=True)
+    folder=drive.resolve(root,[*drive.LEARNING,owner_key(owner),'imported'],reading=True)
     return sorted(p.name for p in folder.glob('*.json')) if folder.is_dir() and not sources.linked(folder) else []
 
 def merged(docs):
@@ -110,7 +110,7 @@ _IMPORTED={}     # imported records are written once and named by their content:
 def imported(root,owner):
     """{session: its imported record}, each put together from all its readings (see merged). Version 0.6.4 kept
     them among the session links, without the dialogue."""
-    base=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True);found={}
+    base=drive.resolve(root,[*drive.LEARNING,owner_key(owner)],reading=True);found={}
     for folder in (base,base/'imported'):
         if not folder.is_dir() or sources.linked(folder):continue
         for path in folder.glob('*.json'):
@@ -126,7 +126,7 @@ def imported(root,owner):
     return {sid:doc for sid,doc in ((sid,merged(docs)) for sid,docs in found.items()) if doc}
 
 def _index(root,owner):
-    folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True)
+    folder=drive.resolve(root,[*drive.LEARNING,owner_key(owner)],reading=True)
     chosen={};automatic={};refused=set()
     if not folder.is_dir():return chosen,automatic,refused
     for path in folder.glob('*.json'):
@@ -373,36 +373,4 @@ def sync_index(cloud,root,path,doc,snapshot):
     require_ok(cloud.http.post(SUPABASE+'/rest/v1/aa_assets',params={'on_conflict':'owner,pc_file_id'},
                headers={**cloud.headers(),'Prefer':'resolution=ignore-duplicates,return=minimal'},json=fields))
     return True
-
-def backup_original(root,owner,path,sid):
-    """Explicit opt-in only. Complete source streaming never runs in the automatic monitor."""
-    path=Path(path)
-    if any(sources.linked(p) for p in (path,*path.parents)):raise ValueError('会话来源不能包含链接')
-    before=path.stat()
-    with path.open('rb') as source:
-        if json.loads(source.readline(history.LINE_LIMIT))['payload'].get('id')!=sid:raise ValueError('会话 ID 不一致')
-        source.seek(0);signature=file_digest(source,'sha256').hexdigest()
-    if path.stat().st_size!=before.st_size or path.stat().st_mtime_ns!=before.st_mtime_ns:
-        raise ValueError('会话正在写入，稍后重试完整备份')
-    parts=[drive.CODEX,'完整会话',owner_key(owner),sid+'-'+signature+'.jsonl']
-    target=drive.resolve(root,parts);target.parent.mkdir(parents=True,exist_ok=True)
-    if target.exists():
-        with target.open('rb') as stream:
-            if file_digest(stream,'sha256').hexdigest()!=signature:raise ValueError('已有备份内容不同')
-        return target
-    fd,temp=tempfile.mkstemp(dir=target.parent,prefix='.aa-',suffix='.tmp')
-    try:
-        h=sha256()
-        with os.fdopen(fd,'wb') as output,path.open('rb') as source:
-            for chunk in iter(lambda:source.read(1024*1024),b''):
-                h.update(chunk);output.write(chunk)
-            output.flush();os.fsync(output.fileno())
-        if h.hexdigest()!=signature or path.stat().st_mtime_ns!=before.st_mtime_ns:
-            raise ValueError('备份过程中原件发生变化')
-        try:os.rename(temp,target)
-        except FileExistsError:pass
-        with target.open('rb') as check:
-            if file_digest(check,'sha256').hexdigest()!=signature:raise ValueError('完整备份回读失败')
-        return target
-    finally:Path(temp).unlink(missing_ok=True)
 

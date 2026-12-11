@@ -22,7 +22,7 @@ class StyleStorageAcceptance(unittest.TestCase):
         self.work.write_bytes(b'\x89PNG synthetic')
 
     def test_paths_are_limited_to_support_areas(self):
-        for parts in ([drive.ROLES, 'x'], ['08_软件程序', 'a'], [storage.STYLE_ROOT], [drive.INBOX, 'x', 'y'],
+        for parts in ([drive.ROLES, 'x'], ['05_软件程序', 'a'], [storage.STYLE_ROOT], ['00_待处理导入资料', 'x', 'y'],
                       [storage.STYLE_ROOT, '..', 'x'], [storage.PACK_ROOT, 'a/b']):
             with self.assertRaises(ValueError, msg=parts):storage.support_path(self.root, parts)
         storage.support_path(self.root, [*storage.RESULTS, 'AA20261210T000000Z-abcdef'])
@@ -148,7 +148,7 @@ class StyleStorageAcceptance(unittest.TestCase):
         library = self.root / storage.STYLE_ROOT
         self.assertFalse([p for p in library.rglob('*.png')])
         self.assertEqual(self.work.read_bytes(), b'\x89PNG synthetic')
-        for bad in (['08_软件程序/a.png'], [f'{drive.ROLES}/水浒写实版/001 宋江/无此文件.png'], [rel, rel]):
+        for bad in (['05_软件程序/a.png'], [f'{drive.ROLES}/水浒写实版/001 宋江/无此文件.png'], [rel, rel]):
             with self.assertRaises(ValueError, msg=bad):model.set_exemplars(self.root, '水浒写实版', bad)
         doc = json.loads((library / '水浒写实版' / model.EXEMPLARS).read_bytes())
         self.assertEqual(doc['schema'], model.EXEMPLAR_SCHEMA)
@@ -251,7 +251,7 @@ class MetricsAcceptance(unittest.TestCase):
             first = metrics.for_work(root, '水浒写实版', rel)
             cache = list((root / storage.STYLE_ROOT / '水浒写实版/metrics/works').iterdir())
             self.assertEqual(len(cache), 1); self.assertEqual(metrics.for_work(root, '水浒写实版', rel), first)
-            with self.assertRaises(ValueError):metrics.for_work(root, '水浒写实版', '08_软件程序/x.png')
+            with self.assertRaises(ValueError):metrics.for_work(root, '水浒写实版', '05_软件程序/x.png')
             with self.assertRaises(ValueError):metrics.for_work(root, '三国', rel)
 
 
@@ -286,9 +286,9 @@ class StyleLibraryPageLogic(unittest.TestCase):
         self.assertEqual(drive.locate(), self.root)
         self.assertTrue(str(self.root).startswith(str(self.base)))
         self.assertEqual(self.preview.archive(), self.root, 'second start reuses the archive')
-        (self.root / '08_软件程序').mkdir()
+        (self.root / drive.SOFTWARE / drive.COMPONENTS).mkdir()          # what only the owner's archive has
         with self.assertRaises(RuntimeError):self.preview.archive()
-        (self.root / '08_软件程序').rmdir()
+        (self.root / drive.SOFTWARE / drive.COMPONENTS).rmdir()
         from desktop.cloud import CloudError
         with self.assertRaises(CloudError):self.preview.Offline().get('https://example.invalid')
         with unittest.mock.patch.dict(os.environ, {'ARTARCHIVE_PREVIEW_ROOT': '', 'ARTARCHIVE_RUNTIME_ROOT': ''}):
@@ -352,7 +352,7 @@ class ArtBible(unittest.TestCase):
     def quote(self, text, role, session, adoption='verified', n=[0]):
         n[0] += 1
         return dict(text=text, message=f'm{n[0]}', session=session, line=1, time=f'2026-11-{n[0]:02d}', role=role,
-                    adoption=adoption, author='本人设计指导', comparison=f'04_角色创作档案/{role}/c{n[0]}.png' if adoption == 'verified' else '')
+                    adoption=adoption, author='本人设计指导', comparison=f'01_角色创作档案/{role}/c{n[0]}.png' if adoption == 'verified' else '')
 
     def book(self, quotes, decisions=None):
         from desktop.style import bible
@@ -423,7 +423,7 @@ class ArtBible(unittest.TestCase):
             self.assertEqual(thumbs.source(root, rel + 'a.psd'), folder / 'a.png', 'the exported picture stands in for the PSD')
             self.assertIsNone(thumbs.thumbnail(root, rel + 'b.psd', 320, cache), 'a PSD without an export shows a placeholder')
             self.assertEqual(sorted(p.name for p in folder.iterdir()), ['a.png', 'a.psd', 'b.psd'], 'nothing is written beside the originals')
-            with self.assertRaises(ValueError):thumbs.thumbnail(root, '08_软件程序/x.png', 320, cache)
+            with self.assertRaises(ValueError):thumbs.thumbnail(root, '05_软件程序/x.png', 320, cache)
 
     def test_preview_archive_feeds_the_overview(self):
         with TemporaryDirectory() as tmp, unittest.mock.patch.dict(os.environ, {'ARTARCHIVE_PROFILE': 'preview', 'ARTARCHIVE_PREVIEW_ROOT': tmp}):
@@ -537,8 +537,8 @@ class StyleAnalysis(unittest.TestCase):
         works = json.loads((folder / 'input' / 'works.json').read_bytes())
         roles = {role.split('/', 1)[1] for role in drive.role_dirs(self.root) if role.split('/', 1)[0] == self.series}
         self.assertTrue(works and all(work['role'] in roles for work in works), works)
-        self.assertEqual(model.work_role('04_角色创作档案/水浒传108将/014 武松/1.源文档/定稿.png'), '014 武松')
-        self.assertEqual(model.work_role('04_角色创作档案/水浒传108将/014 武松/3.交付物件/正式/武松.png'), '014 武松')
+        self.assertEqual(model.work_role('01_角色创作档案/水浒传108将/014 武松/1.源文档/定稿.png'), '014 武松')
+        self.assertEqual(model.work_role('01_角色创作档案/水浒传108将/014 武松/3.交付物件/正式/武松.png'), '014 武松')
         self.assertEqual(model.work_role('00_待处理导入资料/某图.png'), '')
 
     def test_findings_are_checked_against_the_archive(self):

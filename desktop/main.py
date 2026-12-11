@@ -5,6 +5,12 @@ from pathlib import Path
 import sys
 import tempfile
 import tkinter as tk
+from desktop import drive
+_archive = drive.settle()      # which names the archive on this computer uses: before the rest of the program is loaded
+if _archive is not None and not drive.LEGACY:
+    from desktop import arrangement as _arrangement
+    if _arrangement.due(_archive):      # begun and interrupted on some computer: finished before anything is read or written
+        _arrangement.run(_archive)
 from desktop.cloud import Cloud, SUPABASE, VERSION
 from desktop.store import Store
 from desktop.ui import Studio, PAGES
@@ -66,7 +72,7 @@ def smoke(path):
         desk.switch_mode('迭代')
         assert list(desk.modebuttons)==['作品','全部文件']
         desk.panes.sash_place(0,212,0);root.geometry('990x650');root.update()
-        from desktop import file_catalog, drive
+        from desktop import file_catalog
         from types import SimpleNamespace
         from pathlib import PurePosixPath
         folders=[drive.ROLES+'/测试项目/'+name for name in ('001_甲','002_乙')]
@@ -122,7 +128,6 @@ def smoke(path):
 
 def main():
     if len(sys.argv)==3 and sys.argv[1]=='--drive-check':
-        from desktop import drive
         report=Path(sys.argv[2])
         mount=drive.locate()
         if not mount or str(mount)!=os.environ.get('ARTARCHIVE_DRIVE_ROOT') or VERSION!=os.environ.get('ARTARCHIVE_PORTABLE_VERSION'):
@@ -183,7 +188,7 @@ def main():
                     'temp_directory':tempfile.gettempdir(),'executable':sys.executable,
                     'marker':Path(sys.executable).with_name('preview.json').is_file(),
                     'style_library':type(app.desk).__name__=='StyleDesk',
-                    'production_archive':(archive/'08_软件程序').exists()}),encoding='utf-8')
+                    'production_archive':(drive.place(archive,drive.SOFTWARE)/drive.COMPONENTS).exists() or any(archive.glob('**/library.id'))}),encoding='utf-8')      # what only the owner's archive has
                 root.destroy()
                 return
             root.mainloop()
@@ -202,13 +207,13 @@ def main():
             messagebox.showinfo('ArtArchive-Public','ArtArchive 已在此 Windows 账户中打开。')
             return
         from desktop.portable.bootstrap import refresh
-        refresh(VERSION)
+        if refresh(VERSION) and drive.locate() is not None:
+            from desktop import arrangement
+            arrangement.ready(drive.locate(),mark=True)      # this computer's shortcut survives the rearrangement
         runtime = os.getenv('ARTARCHIVE_RUNTIME_ROOT') if os.getenv('ARTARCHIVE_PORTABLE_VERSION') == VERSION else None
         cache = Path(runtime) / 'desktop-cache' if runtime else None
         root=tk.Tk()
         app=Studio(root,Cloud(Store(root_folder, cache=cache)))
-        if sys.argv[1:]==['--preview-codex'] and app.desk:
-            root.after(50,app.desk.organize)
         root.mainloop()
 
 

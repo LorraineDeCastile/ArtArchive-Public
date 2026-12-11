@@ -104,8 +104,7 @@ class RolePanel(tk.Frame):
             title=tk.Frame(head,bg=theme.p.panel);title.pack(side='left',fill='x',expand=True)
             self.label(title,desk.role_title(a),12,True).pack(anchor='w')
             self.label(title,a.project,muted=True).pack(anchor='w',pady=(5,0))
-            stage='已确认定稿' if cover.confirmed else '未确认定稿'
-            self.label(title,stage,muted=True).pack(anchor='w')
+            if cover.confirmed:self.label(title,'已确认定稿',muted=True).pack(anchor='w')      # nothing is asked of the others
             self.line()
             self.label(self.body,'关联文件',bold=True).pack(anchor='w',pady=(0,4))
             for v in (linked if self.more else linked[:2]):
@@ -135,7 +134,6 @@ class RolePanel(tk.Frame):
                 elif i==0 and records:self.row(title,f'{len(records)} 条',lambda:desk.role_timeline(a))
                 else:self.row(title,'暂无')
             if sessions:self.row('Codex 会话',f'{len(sessions)} 个',lambda:desk.role_timeline(a))
-            else:self.row('Codex 会话','自动整理')
             short={backup_state.PENDING:'等待服务器确认',backup_state.UNKNOWN:'等待服务器确认',backup_state.MATCH:'已核对原件'}
             self.row('云端储存',short.get(cover.status,cover.status),lambda:self.toggle('expanded'))
             self.line()

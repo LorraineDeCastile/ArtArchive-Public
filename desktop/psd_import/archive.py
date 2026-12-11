@@ -63,7 +63,7 @@ def same_local(r):
     return None
 
 def plan(rows):
-    if (mounted()/'08_软件程序/程序运行组件/library.id').read_text(encoding='ascii').strip()!=LIBRARY:
+    if (drive.place(mounted(),drive.SOFTWARE)/drive.COMPONENTS/'library.id').read_text(encoding='ascii').strip()!=LIBRARY:
         raise ValueError('档案库标识不符')
     parent=series_dir()
     verify_directory(parent)

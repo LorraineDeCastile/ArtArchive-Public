@@ -18,9 +18,7 @@ OWNER = 'preview-owner'
 EMAIL = '预览版 · 合成数据'
 SERIES = '水浒传108将'
 MARK = 'artarchive-preview.id'
-SEED = 5           # raise to rebuild the synthetic archive after its content changes
-FOLDERS = ('00_待处理导入资料', '01_ChatGPT原始记录', '02_Codex原始记录', '03_参考素材', '04_角色创作档案',
-           '05_版权证据报告', '06_商业授权档案', '07_数据库备份')
+SEED = 6           # raise to rebuild the synthetic archive after its content changes
 ROLE_FOLDERS = ('1.psd', '2.创作记录', '3.交付物件', '4.商业授权档案')
 # (folder, tint, comments); each comment: (session, day, text, adopted)
 ROLES = (
@@ -126,7 +124,8 @@ def source():
     if not active() or not given or data_mode() != 'real':
         return None
     root = Path(given)
-    return root if (root / '04_角色创作档案').is_dir() else None
+    from desktop import drive
+    return root if drive.place(root, drive.ROLES).is_dir() else None
 
 
 def data_mode():
@@ -154,7 +153,8 @@ def overlay():
 def archive():
     """The synthetic archive, built on first use. Refuses any folder that looks like a real library."""
     root = base() / 'archive' / 'ArtArchiveData' / 'ArtArchive'
-    if (root / '08_软件程序').exists() or any(root.glob('**/library.id')):
+    from desktop import drive
+    if (drive.place(root, drive.SOFTWARE) / drive.COMPONENTS).exists() or any(root.glob('**/library.id')):
         raise RuntimeError('预览版不能使用真实档案库')
     mark = root / MARK
     if not mark.is_file() or mark.read_text(encoding='ascii').strip() != str(SEED):
@@ -251,8 +251,11 @@ def comparison(before, after):
 
 
 def build(root):
+    import shutil
     from desktop import contributions, drive
-    for folder in FOLDERS:
+    for folder in (*drive.FORMER, *drive.RETIRED):      # a synthetic archive built before the six folders
+        shutil.rmtree(root / folder, ignore_errors=True)
+    for folder in (*drive.CREATIVE, *drive.MAINTENANCE):
         (root / folder).mkdir(parents=True, exist_ok=True)
     (root / drive.ROLES / '商业约稿' / '001蔡文姬' / '1.psd').mkdir(parents=True, exist_ok=True)
     picture(root / drive.ROLES / '商业约稿' / '001蔡文姬' / '001蔡文姬（定稿）.png', '蔡文姬', (96, 70, 110), '定稿')

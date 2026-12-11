@@ -24,7 +24,7 @@ def device():
 
 
 def _parts(owner):
-    return [drive.CODEX, 'ArtArchive会话索引', contributions.owner_key(owner), 'requests']
+    return [*drive.LEARNING, contributions.owner_key(owner), 'requests']
 
 
 def _write(root, owner, doc):

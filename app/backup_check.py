@@ -3,7 +3,7 @@ from hashlib import sha256
 from pathlib import PurePosixPath
 import re
 from fastapi import HTTPException
-from .services import ROOT_PATH, INBOX_NAME, private_owned
+from .services import ROOT_PATH, INBOX_NAME, MAINTENANCE, private_owned
 
 from .backup_state import MATCH, MISSING, DIFFERENT, INDEX_ONLY
 
@@ -14,7 +14,7 @@ def scoped_object(pc, asset, folders):
         path = ROOT_PATH + '/' + INBOX_NAME + '/' + path
     rel = path.removeprefix(ROOT_PATH + '/')
     parts = rel.split('/')
-    if (path == rel or parts[0] in ('08_软件程序', '09_软件开发档案')
+    if (path == rel or parts[0] in MAINTENANCE
             or any(not name or name in ('.','..') or '\\' in name for name in parts)):
         raise HTTPException(403, '文件超出专用档案目录')
     if ref.startswith('drive:') and ref != 'drive:' + sha256(rel.encode()).hexdigest():

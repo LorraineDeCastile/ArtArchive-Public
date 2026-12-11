@@ -6,6 +6,19 @@ from PIL import Image,ImageTk
 from desktop import theme
 
 
+def padlock(size):
+    """The mask of a small closed padlock, in the line weight of the other sidebar icons."""
+    from PIL import ImageDraw
+    scale=4;edge=size*scale;unit=edge/24
+    image=Image.new('L',(edge,edge),0);draw=ImageDraw.Draw(image);stroke=round(2*unit)
+    draw.arc((7*unit,2.5*unit,17*unit,13.5*unit),180,360,fill=255,width=stroke)
+    draw.line((7*unit+stroke/2,8*unit,7*unit+stroke/2,11*unit),fill=255,width=stroke)
+    draw.line((17*unit-stroke/2,8*unit,17*unit-stroke/2,11*unit),fill=255,width=stroke)
+    draw.rounded_rectangle((4*unit,10.5*unit,20*unit,21.5*unit),radius=round(2.2*unit),outline=255,width=stroke)
+    draw.ellipse((11*unit,14.8*unit,13*unit,16.8*unit),fill=255)
+    return image.resize((size,size),Image.Resampling.LANCZOS)
+
+
 class SidebarTree(ttk.Treeview):
     def __init__(self,parent,**options):
         options.update(columns=('count',),show='tree',selectmode='browse',style='Sidebar.Treeview')
@@ -33,18 +46,22 @@ class SidebarTree(ttk.Treeview):
         style.map('Sidebar.Treeview',background=[('selected',theme.p.selected)],
                   foreground=[('selected',theme.p.soft)])
         self.tag_configure('counts',foreground=theme.p.muted)
+        self.tag_configure('locked',foreground=theme.p.muted)
+        self.tag_configure('group',foreground=theme.p.muted)
         self.images={}
-        for kind in ('folder','open','gallery','clock','question','cloud','briefcase'):
+        for kind in ('folder','open','gallery','briefcase','lock','group'):
             for selected in (False,True):
                 self.images[kind,selected]=self.icon(kind,theme.p.accent if selected else theme.p.muted)
         self.refresh_icons()
 
     def icon(self,kind,color):
-        names={'folder':'folder','open':'folder-open','gallery':'images','clock':'clock-3',
-               'question':'circle-help','cloud':'cloud','briefcase':'briefcase-business'}
-        source=Path(__file__).with_name('sidebar_icons')/'png'/(names[kind]+'.png')
-        with Image.open(source) as mask:
-            alpha=mask.getchannel('A').resize((22,22),Image.Resampling.LANCZOS)
+        names={'folder':'folder','open':'folder-open','gallery':'images','briefcase':'briefcase-business'}
+        if kind=='group':return ImageTk.PhotoImage(Image.new('RGBA',(4,24)),master=self)      # a heading: no icon
+        if kind=='lock':alpha=padlock(22)
+        else:
+            source=Path(__file__).with_name('sidebar_icons')/'png'/(names[kind]+'.png')
+            with Image.open(source) as mask:
+                alpha=mask.getchannel('A').resize((22,22),Image.Resampling.LANCZOS)
         icon=Image.new('RGBA',(22,22),color);icon.putalpha(alpha)
         # Give the original icon its own breathing room before the label.
         image=Image.new('RGBA',(30,24));image.paste(icon,(1,1))
@@ -52,7 +69,8 @@ class SidebarTree(ttk.Treeview):
 
     def set_node(self,iid,title,count,kind='folder'):
         self.kinds[iid]=kind
-        super().item(iid,text=title,values=('' if count is None else f'{count:,}',))
+        super().item(iid,text=title,values=('' if count is None else f'{count:,}',),
+                     tags=('locked',) if kind=='lock' else ('group',) if kind=='group' else ())
         self.schedule_icons()
 
     def schedule_icons(self,*_):

@@ -9,7 +9,9 @@ from fastapi import HTTPException
 US_API_HOST='api.pcloud.com'
 ROOT_NAME='ArtArchive'
 ROOT_PATH='/ArtArchiveData/ArtArchive'
-INBOX_NAME='00_待处理导入资料'
+INBOX_NAME='00_待处理导入资料'      # given up with the six folders (2026-12-11): only an archive that still has it takes web uploads
+# Folders the program keeps for itself, under today's names and the former ones: never listed, checked or served.
+MAINTENANCE=('05_软件程序','06_软件开发档案','08_软件程序','09_软件开发档案')
 
 @dataclass
 class Settings:
@@ -87,7 +89,7 @@ class Cloud:
         root=self.root_meta()
         candidates=[m for m in root.get('contents',[]) if m.get('isfolder') and str(m.get('folderid'))==self.inbox]
         if len(candidates)!=1 or candidates[0].get('name')!=INBOX_NAME or str(candidates[0].get('parentfolderid'))!=self.root or not private_owned(candidates[0]):
-            raise HTTPException(403,'导入目录已改变或已共享；已停止上传')
+            raise HTTPException(403,'网页上传使用的导入目录已取消或已改变；请在桌面软件里把文件导入到角色目录')
     def scoped_files(self):
         root=self.root_meta()
         visited={self.root}; seen=0
@@ -100,7 +102,7 @@ class Cloud:
                 if not private_owned(m) or str(m.get('parentfolderid'))!=str(node.get('folderid')): continue
                 name=m.get('name','')
                 if not isinstance(name,str) or not name or '/' in name or '\\' in name or name in ('.','..'): continue
-                if depth==0 and name in ('08_软件程序','09_软件开发档案'): continue
+                if depth==0 and name in MAINTENANCE: continue
                 child_path=path+'/'+name
                 if m.get('isfolder'):
                     fid=str(m.get('folderid',''))

@@ -5,8 +5,8 @@ Water Margin and Three Kingdoms) share one, kept under the first of them. family
 feed a library and where a series' library is; everything else keeps taking the library's own series name.
 
 
-The library for a series lives in 10_系列风格库/<series>, where <series> is the same folder name
-used under 04_角色创作档案, so every series keeps its own independent library.
+The library for a series lives in the style folder under <series>, the same folder name
+used under the role archives, so every series keeps its own independent library.
 """
 from datetime import datetime, timezone
 import json
@@ -31,12 +31,12 @@ VARIABLE = ('主色调', '时段与光源', '场景类型', '氛围')
 STYLE = 'style.md'
 EXEMPLARS = 'exemplars.json'
 EXEMPLAR_SCHEMA = 'artarchive.style.exemplars/1'
-EXEMPLAR_AREAS = (drive.ROLES, '03_参考素材')
+EXEMPLAR_AREAS = (drive.ROLES,)
 MAX_EXEMPLARS = 200
 
 
 def all_series(root):
-    """Series are the existing folders under 04_角色创作档案; no list is hard-coded."""
+    """Series are the existing folders under the role archives; no list is hard-coded."""
     return sorted({role.split('/', 1)[0] for role in drive.role_dirs(root)})
 
 
@@ -134,14 +134,19 @@ def unsaved_edit(root, series):
     return not any(name.split('-', 1)[1].startswith(prefix) for name in style_versions(root, series))
 
 
-def exemplars(root, series):
+def exemplars(root, series, stored=False):
+    """The chosen representative works. stored: with their paths exactly as they were written down."""
     data = storage.read_document(root, [*library(root, series), EXEMPLARS])
     if data is None:
         return []
     doc = json.loads(data)
     if doc.get('schema') != EXEMPLAR_SCHEMA or doc.get('series') != series:
         raise ValueError('代表作清单格式不符')
-    return doc['items']
+    if stored:
+        return doc['items']
+    # a path chosen before the archive was rearranged, or before its project directory was renamed
+    return [dict(item, path=drive.current(root, item['path'])) if isinstance(item, dict) and isinstance(item.get('path'), str) else item
+            for item in doc['items']]
 
 
 def set_exemplars(root, series, relatives, notes=None):
@@ -152,7 +157,7 @@ def set_exemplars(root, series, relatives, notes=None):
     for rel in relatives:
         parts = rel.split('/')
         if parts[0] not in EXEMPLAR_AREAS or rel in seen:
-            raise ValueError('代表作只能来自角色创作档案或参考素材，且不能重复')
+            raise ValueError('代表作只能来自角色创作档案，且不能重复')
         path = drive.resolve(root, parts, reading=True)
         if not path.is_file():
             raise ValueError('代表作文件不存在：' + rel)

@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 from cryptography.fernet import Fernet
 from app.core import clean_name,hash_file,match_character,extract_codex,original_iso
-from app.services import Cloud,Settings,authorize_url,require_host
+from app.services import Cloud,Settings,authorize_url,require_host,MAINTENANCE,ROOT_PATH
 
 C=[{'id':'lin','name':'林冲','aliases':['豹子头'],'code':'SH006'},{'id':'li','name':'李逵','aliases':['黑旋风'],'code':'SH022'}]
 
@@ -58,6 +58,21 @@ def test_scope_and_private_tree(monkeypatch):
     with pytest.raises(HTTPException): pc.verify_file({'pc_file_id':'301','pc_hash':'99','bytes':3})
     with pytest.raises(HTTPException): pc.verify_file({'pc_file_id':'300','pc_hash':'98','bytes':3})
     assert all(x[0]=='listfolder' and x[1]['path'].startswith('/ArtArchiveData/ArtArchive') and 'recursive' not in x[1] for x in calls)
+
+def test_six_folders_without_an_import_folder(monkeypatch):
+    pc=sample_cloud()
+    folder=lambda fid,name,contents:{'folderid':fid,'name':name,'parentfolderid':100,'isfolder':True,'ismine':True,'isshared':False,'contents':contents}
+    roles=folder(210,'01_角色创作档案',[{'fileid':310,'name':'a.png','parentfolderid':210,'isfolder':False,'ismine':True,'isshared':False,'hash':99,'size':3}])
+    root={'folderid':100,'name':'ArtArchive','parentfolderid':42,'ismine':True,'isshared':False,
+          'contents':[roles,*(folder(220+i,name,[]) for i,name in enumerate(MAINTENANCE))]}
+    def call(method,params,**kw):
+        assert not any(name in params.get('path','') for name in MAINTENANCE),"the program's own folders are never opened"
+        assert method=='listfolder'
+        return {'metadata':root if params['path']==ROOT_PATH else roles}
+    monkeypatch.setattr(pc,'call',call)
+    assert pc.root_meta()['folderid']==100
+    assert [x['path'] for x in pc.scoped_files()]==[ROOT_PATH+'/01_角色创作档案/a.png']
+    with pytest.raises(HTTPException): pc.upload(BytesIO(b'abc'),'a.png')      # no import folder: nothing is uploaded from the web
 
 def test_shared_and_moved_root_denied(monkeypatch):
     pc=sample_cloud();monkeypatch.setattr(pc,'call',lambda method,params,**kw:{'metadata':tree(shared=True) if params['path']=='/ArtArchiveData/ArtArchive' else tree(shared=True)['contents'][0]})

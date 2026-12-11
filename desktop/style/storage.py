@@ -1,6 +1,7 @@
 """Narrow, non-overwriting storage for style libraries and task packs on the mounted archive.
 
-Writes are limited to 10_系列风格库, 11_创作任务包 and 00_待处理导入资料/任务包结果. Existing
+Writes are limited to the style library and the task packs (the results handed back lie inside the
+task-pack folder). Existing
 artwork folders are never written here. History files are write-once; the only replaceable files
 are the owner-editable "current" documents, and their previous content is versioned first.
 """
@@ -13,17 +14,19 @@ import tempfile
 from desktop import drive
 from desktop.local import linked
 
-STYLE_ROOT = '10_系列风格库'
-PACK_ROOT = '11_创作任务包'
-RESULTS = (drive.INBOX, '任务包结果')
+STYLE_ROOT = drive.STYLE
+PACK_ROOT = drive.PACKS
+RESULTS = drive.RESULTS      # what an assistant hands back without a pack of its own
 MAX_DOCUMENT = 8 * 1024 ** 2
 
 
 def support_path(root, parts):
-    """Resolve a path inside the three support areas, refusing links and unsafe names."""
+    """Resolve a path inside the support areas, refusing links and unsafe names."""
     parts = list(parts)
+    if drive.overtaken(root):
+        raise ValueError(drive.MOVED)
     allowed = (parts[:1] in ([STYLE_ROOT], [PACK_ROOT]) and len(parts) >= 2) or \
-              (tuple(parts[:2]) == RESULTS and len(parts) >= 3)
+              (tuple(parts[:2]) == RESULTS and len(parts) >= 3)      # in an archive not yet rearranged, outside the packs
     if not allowed or not all(map(drive.safe_part, parts)):
         raise ValueError('风格库或任务包路径超出允许范围')
     item = Path(root)

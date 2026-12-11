@@ -1,7 +1,7 @@
 """Three-pane studio for artwork, its versions, and provenance."""
 from collections import Counter, OrderedDict, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 import base64
@@ -14,7 +14,7 @@ from threading import Event
 from desktop.cloud import VERSION
 from queue import SimpleQueue
 from app import backup_state
-from desktop import auto_archive
+from desktop import arrangement, auto_archive
 from desktop import drive, evidence, history, library, library_sync, preview_cache
 from desktop.artist import ArtistDesk
 from desktop.lightbox import Lightbox
@@ -27,7 +27,6 @@ from desktop import theme
 MODES=('作品','全部文件')
 SORTS=('编号从小到大','编号从大到小')
 POOL=ThreadPoolExecutor(max_workers=3,thread_name_prefix='StudioIndex')
-RECENT='最近创作（30 天）'
 
 def label(parent,text,color=None,size=10,**kw):
     return tk.Label(parent,text=text,anchor='w',bg=parent.cget('bg'),fg=color or theme.p.text,font=('Microsoft YaHei UI',size),**kw)
@@ -64,7 +63,10 @@ class LibraryDesk(ArtistDesk):
         self.visible=[];self.display_photos={}
         self.profile_id=sha256(app.cloud.session['owner'].encode()).hexdigest()[:20]
         self.library_cache='drive-library-v4-'+self.profile_id
-        self.root_path=None;self.disk=app.store.get(self.library_cache,{}).get('files',[])
+        self.root_path=None
+        # the index kept from the last run, under the folder names of today
+        self.disk=[dict(r,rel=drive.today(r['rel'])) for r in app.store.get(self.library_cache,{}).get('files',[])
+                   if isinstance(r.get('rel'),str) and drive.today(r['rel']).split('/')[0] in library.ROOTS]
         self.stop_checks=Event();self.check_job=None;self.check_messages=SimpleQueue()
         self.frame.bind('<Destroy>',lambda e:self.stop_checks.set() if e.widget==self.frame else None,add='+')
         self.check_note=backup_state.HELP;self.changed_paths=set()
@@ -86,18 +88,15 @@ class LibraryDesk(ArtistDesk):
 
     def make_panels(self):
         bar=tk.Frame(self.frame,bg=theme.p.panel,padx=9,pady=5);bar.pack(fill='x')
-        actions=[('授权引用图片目录…',self.authorize),
-                ('导入创作文件…',self.app.upload),('导入历史创作会话…',self.import_session),('Google Drive PSD 导入…',self.app.google_import),
+        actions=[('导入创作文件…',self.app.upload),('导入历史创作会话…',self.import_session),('Google Drive PSD 导入…',self.app.google_import),
                 ('Google Drive 单角色委托…',self.app.commission_import),
                 ('刷新挂载目录',self.start_index),('同步云端索引',self.sync),('导出创作报告…',self.report),
                 ('高级设置',lambda:self.app.go('导入与设置'))]
         mb=btn(bar,'资料库 ▾',lambda:theme.popup(mb,actions))
         mb.pack(side='left')
         btn(bar,'◈ 风格库',lambda:self.app.go('风格库')).pack(side='left',padx=4)
-        # Shown only while art sessions wait for a role; everything else about sessions happens in the background.
-        self.pending_button=btn(bar,'',self.organize);self.menu_button=mb
+        self.menu_button=mb
         monitor=getattr(self.app,'contributions',None)
-        self.show_pending(getattr(monitor,'pending',0))
         # Shown only while an import she asked for here was answered by another computer and she has not looked yet.
         self.news_button=btn(bar,'',self.import_session)
         self.show_news(getattr(monitor,'news',[]))
@@ -157,7 +156,11 @@ class LibraryDesk(ArtistDesk):
             if self.app.online:self.start_checks()
             return
         self.app.status.set('正在核对已授权的美术目录…')
-        self.index_job=POOL.submit(library.scan,root,self.disk)
+        def read(prior=self.disk):
+            # A rearrangement another computer began, or an old program's leftover: finished before anything is read.
+            if not drive.LEGACY and not self.app.is_preview and arrangement.due(root):arrangement.run(root)
+            return library.scan(root,prior)
+        self.index_job=POOL.submit(read)
         def ready():
             if not self.live():return
             if not self.index_job.done():self.frame.after(100,ready);return
@@ -180,8 +183,70 @@ class LibraryDesk(ArtistDesk):
         """The program is busy for its first seconds (it syncs the index, then reads the archived creation
         process): what is offered once per start waits for that instead of being skipped by it."""
         if not self.live() or not self.app.online or self.app.paused:return
-        if self.app.busy and any(self.rename_due()):self.frame.after(300,self.after_sync);return
-        if not self.offer_rename():self.start_checks()
+        if self.app.busy and (any(self.rename_due()) or self.arrangement_due()):self.frame.after(300,self.after_sync);return
+        if not self.offer_arrangement() and not self.offer_rename():self.start_checks()
+
+    def arrangement_due(self):
+        """'offer': the archive still has its former folders and she was not asked in this run; 'follow': the
+        folders are rearranged and the database index still names the former ones; else ''."""
+        app=self.app;root=self.root_path
+        if app.is_preview or not root or not app.cloud.session:return ''
+        if drive.LEGACY:return '' if getattr(app,'arrangement_asked',False) else 'offer'
+        return 'follow' if not getattr(app,'arrangement_followed',False) and arrangement.unfinished(app.snapshot) else ''
+
+    def offer_arrangement(self):
+        """Once per start, before the files are checked against the index: the rearrangement of the archive
+        into six folders (she confirms it at a moment of her choosing), or the rest of it that the database index
+        still has to follow. True when something was started."""
+        app=self.app;root=self.root_path
+        if app.busy:return False
+        due=self.arrangement_due()
+        if due=='follow':
+            app.arrangement_followed=True
+            def follow():
+                arrangement.database(app.cloud)
+                return app.cloud.snapshot()
+            app.run('正在把索引指向新的目录名…',follow,app.received)
+            return True
+        if due!='offer':return False
+        app.arrangement_asked=True
+        try:
+            steps,conflicts=arrangement.plan(root);ready=arrangement.ready(root)
+        except OSError:return False
+        if conflicts:
+            messagebox.showinfo('整理档案库目录','档案库目录暂时不能整理，没有任何改动：\n\n'+'\n'.join(conflicts),parent=self.frame);return False
+        size=lambda n:f'{n/1024**3:.1f} GB' if n>=1024**3 else f'{n/1024**2:.1f} MB'
+        kept=[f'　{name}（{count} 个文件，{size(amount)}）' for kind,name,_,count,amount in steps if kind=='retire']
+        empty=[name for kind,name,*_ in steps if kind=='drop']
+        text=('把档案库整理成六个目录？这是你 2026-12-11 的要求。\n\n'
+              '01_角色创作档案　02_美术风格库　03_创作任务包\n04_数据库备份　05_软件程序　06_软件开发档案\n\n'
+              '· 只改这六个目录的名称；角色文件夹、商业约稿和里面的文件全部不变。\n'
+              '· 风格库用到的会话学习资料并入风格库，Skill 回传的结果并入创作任务包。\n'
+              +(f'· 取消的空目录直接移除：{"、".join(empty)}。\n' if empty else '')
+              +('· 取消的目录里还有文件的，整个移到「06_软件开发档案 / 已取消的目录」保留，不删除任何文件，之后由你决定是否清理：\n'+'\n'.join(kept)+'\n' if kept else '')
+              +'· 数据库索引一并指向新名称。整个过程可以重复执行，也可以退回。\n\n'
+              '请先关闭 Photoshop 里打开的档案文件，并关闭其他电脑上的 ArtArchive。\n'
+              +(f'已经打开过这个版本的电脑：{"、".join(ready)}（桌面快捷方式照常可用）。\n' if ready else '')
+              +'还没打开过这个版本的电脑，整理后第一次请从 pCloud「05_软件程序」里双击 ArtArchive.exe 打开，之后桌面快捷方式恢复正常。\n\n'
+              '选「否」则这次不整理，软件照常使用，下次打开时再问。')
+        if not messagebox.askyesno('整理档案库目录',text,parent=self.frame):return False
+        def work():
+            report=arrangement.run(root)
+            if not report['stopped']:
+                try:report['moved'],report['left']=arrangement.database(app.cloud)
+                except Exception as error:report['database']=str(error)      # the index follows at the next start
+            return report
+        def done(report):
+            if report['stopped']:
+                messagebox.showinfo('整理档案库目录','目录整理没有全部完成：\n\n'+report['stopped']+'\n\n软件现在关闭；重新打开后会接着整理。',parent=app.root)
+            else:
+                index=(f'数据库索引已指向新名称（{report.get("moved",0)} 个文件）。' if 'database' not in report
+                       else '数据库索引这次没有改完，下次打开软件时自动继续。')
+                messagebox.showinfo('整理档案库目录','档案库已整理为六个目录，没有删除任何文件。\n'+index+'\n\n软件现在关闭，请重新打开 ArtArchive。',parent=app.root)
+            app.root.destroy()
+        app.arranging=True      # the folders carry today's names before the index follows: not another computer's doing
+        app.run('正在整理档案库目录…',work,done)
+        return True
 
     def rename_due(self):
         """(renames whose index is still to follow, the rename to offer) for this start."""
@@ -273,10 +338,6 @@ class LibraryDesk(ArtistDesk):
         position=self.canvas.yview()[0] if self.cells else 0
         self.tree_update();self.filter_changed();self.canvas.yview_moveto(position);self.inspect()
 
-    def recent(self,a):
-        try:return datetime.fromisoformat(a.date.replace('Z','+00:00')).timestamp()>=(datetime.now(timezone.utc)-timedelta(days=30)).timestamp()
-        except (ValueError,OSError):return False
-
     def tree_update(self):
         roles=library.archive_roles(self.assets,self.role_folders())      # what exists, not the names the program knows
         opened={s for i,s in self.tree_paths.items() if self.tree.exists(i) and self.tree.item(i,'open')}
@@ -285,32 +346,19 @@ class LibraryDesk(ArtistDesk):
             import hashlib
             key='i'+hashlib.sha256(repr(path).encode()).hexdigest()[:24]
             if not self.tree.exists(key):self.tree.insert(parent,'end',iid=key,open=path in opened)
-            icon={'全部作品':'gallery',RECENT:'clock','待确认':'question','会话待确认':'question',
-                  '未备份':'cloud','等待服务器确认':'cloud'}.get(path[0],'briefcase' if title=='商业约稿' else 'folder')
+            icon='gallery' if path[0]=='全部作品' else 'briefcase' if drive.commissioned(title) else 'folder'
             self.tree.set_node(key,title,count,icon)
             self.tree_paths[key]=path
             if not parent:existing.discard(key)
             if path==self.scope and self.tree.selection()!=(key,):self.tree.selection_set(key)
             return key
-        for s,num in [('全部作品',len(library.role_covers(self.assets))),(RECENT,sum(self.recent(a) for a in self.assets)),
-                      ('待确认',sum(self.needs_review(a) for a in self.assets)),('未备份',sum(self.unverified(a) for a in self.assets)),
-                      ('等待服务器确认',sum(self.awaiting_cloud(a) for a in self.assets))]:
-            ident=node('',(s,),s,num)
-            if s=='待确认':
-                node(ident,('会话待确认',),'待确认创作记录',sum(r.verdict=='待确认' for r in self.records))
-        groups={'商业约稿':[],'其他项目':[]}
-        for p in sorted(roles):
-            if '水浒' in p or '三国' in p or p in groups:continue      # a project named as the group needs no level above it
-            groups['商业约稿' if drive.commissioned(p) else '其他项目'].append(p)
-        parents={}
-        for group,members in groups.items():
-            if group in roles:continue                # the project of that name stands for it; no second row
-            ident=node('',('集合',group),group,sum(len(roles[p]) for p in members))
-            parents.update({p:ident for p in members})
-        self.groups=groups
+        # The sidebar is 全部作品 and the project directories that exist, each under its own name (the owner,
+        # 2026-12-11): no status rows, no group above a project.
+        node('',('全部作品',),'全部作品',len(library.role_covers(self.assets)))
         numbers=self.numbers=library.role_numbers(self.assets,self.catalog)
-        for p in sorted(roles,key=lambda x:('水浒' not in x,'三国' not in x,x)):
-            parent=node(parents.get(p,''),('项目',p),p,len(roles[p]))      # how many roles, whatever each holds
+        for place,p in enumerate(sorted(roles,key=lambda x:('水浒' not in x,drive.commissioned(x),x)),1):
+            parent=node('',('项目',p),p,len(roles[p]))      # how many roles, whatever each holds
+            if self.tree.index(parent)!=place:self.tree.move(parent,'',place)
             for idx,n in enumerate(sorted(roles[p],key=lambda name:(numbers.get((p,name),float('inf')),name))):
                 number=numbers.get((p,n))
                 title=f'{number:03d}  {n}' if number is not None else n
@@ -347,34 +395,15 @@ class LibraryDesk(ArtistDesk):
             self.contribution_view.destroy();self.contribution_view=None
         self.scope=path;self.current=None;self.query.set('')
         if path[0]=='角色' and self.open_role_folder(path[1],path[2]):return
-        if path[0] in ('待确认','未备份','等待服务器确认','角色',RECENT):self.mode.set('迭代')
-        if path[0] in ('全部作品','项目','集合'):self.mode.set('作品')
-        if path[0]=='会话待确认':self.mode.set('时间线')
+        if path[0]=='角色':self.mode.set('迭代')
+        if path[0] in ('全部作品','项目'):self.mode.set('作品')
         self.filter_changed();self.inspect()
-
-    @staticmethod
-    def needs_review(a):
-        if a.problem:return True
-        if a.linked_png and a.role:return False
-        return a.kind=='待确认' or (not a.role and a.kind!='软件截图')
-
-    @staticmethod
-    def unverified(a):return a.status=='未备份'
-
-    @staticmethod
-    def awaiting_cloud(a):return a.status not in (backup_state.MATCH,'未备份','已备份')
 
     def in_scope(self,a):
         s=self.scope
         if self.query.get().strip():return True
         if s[0]=='角色':return (a.project,a.role)==s[1:]
         if s[0]=='项目':return a.project==s[1]
-        if s[0]=='集合':return a.project in self.groups.get(s[1],[])
-        if s[0]=='待确认':return self.needs_review(a)
-        if s[0]=='未备份':return self.unverified(a)
-        if s[0]=='等待服务器确认':return self.awaiting_cloud(a)
-        if s[0]=='会话待确认':return a.key.startswith('log:') and any(r.verdict=='待确认' for r in a.records)
-        if s[0]==RECENT:return self.recent(a)
         return True
 
     def open_role_folder(self,project,role):
@@ -615,7 +644,7 @@ class LibraryDesk(ArtistDesk):
         if not a:
             group=[v for v in self.assets if self.in_scope(v)]
             self.info_text(self.scope[-1]+'\n\n'+str(len(group))+' 个真实文件或会话图片\n\n'+
-                           '\n'.join(f'{k}    {n}' for k,n in Counter(v.kind for v in group).items())+'\n\n选择图片查看文件属性')
+                           '\n'.join(f'{k}    {n}' for k,n in Counter(v.kind for v in group if v.kind!='待确认').items())+'\n\n选择图片查看文件属性')
             return
         im=self.get_preview(a)
         if im:
@@ -627,8 +656,9 @@ class LibraryDesk(ArtistDesk):
         receipt=backup_state.latest(self.app.snapshot.get('events',[])).get(a.remote.get('id'),{})
         self.info.configure(state='normal');self.info.delete('1.0','end')
         self.info.insert('end',(self.role_title(a) if a.role else a.name)+'\n','title')
-        self.info.insert('end',a.project+'  ·  '+('已确认定稿' if a.confirmed else
-                         '未确认定稿' if self.mode.get()=='作品' else a.kind)+'\n')
+        # a file is shown as what its folder and her own choice make it; nothing waits to be confirmed one by one
+        self.info.insert('end',a.project+('  ·  已确认定稿' if a.confirmed else
+                         '' if self.mode.get()=='作品' or a.kind=='待确认' else '  ·  '+a.kind)+'\n')
         self.info.insert('end',(f'{a.w} × {a.h}  ·  ' if a.w else '')+a.ext[1:].upper()+'\n')
         def section(title):
             self.info.insert('end','\n'+title+'\n','field')
@@ -659,7 +689,6 @@ class LibraryDesk(ArtistDesk):
             else:self.info.insert('end',title+'　暂无\n')
         sessions={r.session for r in role_records if r.session}
         if sessions:link('sessions',f'Codex 会话   {len(sessions)} 个',lambda:self.role_timeline(a))
-        else:self.info.insert('end','Codex 会话　后台自动整理\n')
         section('云端储存')
         self.info.insert('end',a.status+'\n')
         if folder:link('openrole','打开角色文件夹   ›',lambda:self.folder_view(folder))
@@ -748,7 +777,7 @@ class LibraryDesk(ArtistDesk):
             role=next((key for key,(p,n,_) in self.catalog.roles.items() if (p,n)==(a.project,a.role)),'')
             return [history.Record(a.key,'',a.path,0,a.date,'文件',a.name,role,'现有档案索引',a.kind,'未知',
                     source_hash=a.digest,stage=a.kind,warning=(a.basis+' · '+a.status).strip(' ·'),
-                    project_hint=a.project,drive_pending=self.awaiting_cloud(a),backed=a.status==backup_state.MATCH)]
+                    project_hint=a.project,drive_pending=a.status not in (backup_state.MATCH,'未备份','已备份'),backed=a.status==backup_state.MATCH)]
         return [r for ev in self.logs if self.in_scope(ev) for r in ev.records]
 
     def edit_asset(self):
@@ -793,14 +822,6 @@ class LibraryDesk(ArtistDesk):
             self.render();self.app.status.set('Supabase 索引已同步 · Drive 文件的服务器副本仍需独立核验')
         self.app.run('核对已有原件和云端索引…',worker,done)
 
-    def show_pending(self,count):
-        """The top bar asks for the owner only while sessions wait for a role."""
-        if not self.pending_button.winfo_exists():return
-        if count>0:
-            self.pending_button.configure(text=f'● 待确认会话 {count}',fg=theme.p.accent)
-            self.pending_button.pack(side='left',padx=4,after=self.menu_button)
-        else:self.pending_button.pack_forget()
-
     def show_news(self,items):
         """An import asked for on this computer was done, or needs her to choose, on the computer holding it."""
         if not self.news_button.winfo_exists():return
@@ -810,17 +831,9 @@ class LibraryDesk(ArtistDesk):
             self.news_button.pack(side='left',padx=4,after=self.menu_button)
         else:self.news_button.pack_forget()
 
-    def organize(self):
-        from desktop.contribution_dialog import confirm_dialog
-        confirm_dialog(self)
-
     def import_session(self):
         from desktop.contribution_dialog import import_dialog
         import_dialog(self)
-
-    def manual_sessions(self):
-        from desktop.contribution_dialog import session_dialog
-        session_dialog(self)
 
     def organize_legacy(self):
         if self.app.busy:return
@@ -877,4 +890,4 @@ class LibraryDesk(ArtistDesk):
         self.app.run('提取指定会话，核对图片和重复记录…',
                 lambda:history.preview(selected[0].parent,snapshot,media,selected=selected),done)
 
-    def scan(self,root=None):self.organize()
+    def scan(self,root=None):self.import_session()

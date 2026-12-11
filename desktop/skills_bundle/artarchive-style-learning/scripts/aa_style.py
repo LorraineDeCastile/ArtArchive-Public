@@ -28,7 +28,10 @@ BRIEF_SCHEMA = 'artarchive.style.brief/1'
 PACK_SCHEMAS = {'artarchive.style.creation-pack/1': 'creation', 'artarchive.style.analysis-pack/1': 'analysis'}
 ANALYSIS_SCHEMA = 'artarchive.style.analysis/1'
 SESSION_SCHEMA = 'artarchive.style.session/1'
-STYLE, PACKS, ROLES, INBOX = '10_系列风格库', '11_创作任务包', '04_角色创作档案', ('00_待处理导入资料', '任务包结果')
+# The archive's folders: the name of today, then the one before the archive was rearranged (2026-12).
+NAMES = {'style': ('02_美术风格库', '10_系列风格库'), 'packs': ('03_创作任务包', '11_创作任务包'),
+         'roles': ('01_角色创作档案', '04_角色创作档案')}
+RESULTS = '任务包结果'
 ARCHIVE = ('ArtArchiveData', 'ArtArchive')      # folder of the archive inside pCloud Drive
 PREVIEW = 'ArtArchive/Preview'
 SCOPES = {'series': '系列通用', 'role': '角色专属', 'once': '单次要求'}
@@ -76,6 +79,29 @@ def pack_here():
     return None, None
 
 
+def at(home, kind):
+    """One of the archive's folders as it lies in this archive."""
+    new, old = NAMES[kind]
+    return Path(home) / (old if not (Path(home) / new).is_dir() and (Path(home) / old).is_dir() else new)
+
+
+def lying(base, relative):
+    """A path below the archive as it lies now: a summary made before the archive was rearranged still names
+    the folder of that time, and one made after it is read on a computer that has not caught up."""
+    first, _, rest = str(relative).replace('\\', '/').partition('/')
+    for new, old in NAMES.values():
+        if first in (new, old) and not (Path(base) / first).is_dir():
+            first = old if first == new else new
+    return Path(base) / first / rest if rest else Path(base) / first
+
+
+def results(home):
+    """Where a session is handed back without a task pack: inside the task-pack folder; in an archive that
+    has not been rearranged yet, where it used to be."""
+    packs = at(home, 'packs')
+    return packs / RESULTS if packs.name == NAMES['packs'][0] else Path(home) / '00_待处理导入资料' / RESULTS
+
+
 def homes():
     """Folders that may hold a style library: the pCloud archive first, then previews reading it."""
     found = []
@@ -84,21 +110,21 @@ def homes():
         found.append(('指定位置', Path(given)))
     for drive in drives():
         root = drive.joinpath(*ARCHIVE)
-        if (root / ROLES).is_dir():
+        if at(root, 'roles').is_dir():
             found.append(('pCloud 档案库', root))
     for drive in drives():
         base = drive / PREVIEW
         if base.is_dir():
             for user in base.iterdir():
                 overlay = user / 'preview' / 'real-overlay'
-                if (overlay / STYLE).is_dir():
+                if at(overlay, 'style').is_dir():
                     found.append(('ArtArchive Preview（本机）', overlay))
     return found
 
 
 def archive_root():
     for label, root in homes():
-        if (root / ROLES).is_dir():
+        if at(root, 'roles').is_dir():
             return root
     return None
 
@@ -107,7 +133,7 @@ def libraries():
     """{series: (label, home, brief)} choosing the newest brief when a series exists in more than one place."""
     best = {}
     for label, home in homes():
-        folder = home / STYLE
+        folder = at(home, 'style')
         if not folder.is_dir():
             continue
         for series in folder.iterdir():
@@ -121,7 +147,7 @@ def libraries():
 def freshness(home, doc):
     """Warnings about how far the brief may be behind the library."""
     notes = []
-    folder = home / STYLE / doc['series']
+    folder = at(home, 'style') / doc['series']
     changed = [name for name, digest in doc.get('basis', {}).items() if sha(folder / name) != digest]
     if changed:
         notes.append('风格库在这份摘要生成之后有改动（' + '、'.join(changed) + '）。请在 ArtArchive 打开「系列风格库」让它刷新，再重新读取。')
@@ -257,7 +283,7 @@ def brief(args):
         base = archive if archive else Path('.')
         for w in shown[:12]:
             file = w.get('file') or w['path']
-            out(f"- {w['role']}：{base / file}")
+            out(f"- {w['role']}：{lying(base, file) if archive else base / file}")
         out('查看这些图片时只读取，不要移动、改名或覆盖。PSD 不要打开，使用同名的导出图。')
     if doc['pending'] or doc['conflicts']:
         out('\n## 尚未确定（不是规范，不要当作要求执行）')
@@ -340,7 +366,7 @@ def status(args):
 
 def packs(args):
     for label, home in homes():
-        parent = home / PACKS / args.series
+        parent = at(home, 'packs') / args.series
         if parent.is_dir():
             found = sorted((p for p in parent.iterdir() if (p / 'pack.json').is_file() and p.name.startswith('风格分析-')),
                            key=lambda p: p.name, reverse=True)
@@ -400,7 +426,7 @@ def record(args):
                    result_files=[str(f)[:400] for f in args.result or []], rounds=args.rounds, selfcheck=check,
                    owner_feedback=[dict(text=text[:400], said_by='owner', adopted=None) for text in said])
     pack_folder, pack = pack_here()
-    target = (pack_folder / 'output' / 'sessions' if pack else Path(home).joinpath(*INBOX)) / name
+    target = (pack_folder / 'output' / 'sessions' if pack else results(home)) / name
     target.mkdir(parents=True, exist_ok=False)
     (target / 'session.json').write_text(json.dumps(session, ensure_ascii=False, indent=1), encoding='utf-8')
     out(f'已记录：{target / "session.json"}')
@@ -426,9 +452,9 @@ def rule(args):
         if args.series and args.series in found:
             home = found[args.series][1]
         else:
-            places = [h for _, h in homes() if (h / STYLE).is_dir()]
+            places = [h for _, h in homes() if at(h, 'style').is_dir()]
             root = archive_root()
-            exists = not args.series or any((h / STYLE / args.series).is_dir() for h in places) or bool(root and (root / ROLES / args.series).is_dir())
+            exists = not args.series or any((at(h, 'style') / args.series).is_dir() for h in places) or bool(root and (at(root, 'roles') / args.series).is_dir())
             if not places or not exists:
                 raise Unavailable('无法记录这条规则：没有找到风格库' + (f'或系列「{args.series}」' if args.series else '') + '。请告诉用户规则尚未保存。')
             home = places[0]
@@ -439,7 +465,7 @@ def rule(args):
                    owner_rules=[dict(layer=args.layer, discipline=args.discipline, series=args.series, item=args.item,
                                      asset_type=args.asset_type, text=text[:400], avoid=args.avoid,
                                      overrides=args.overrides or [], said_by='owner')])
-    target = (folder / 'output' / 'sessions' if pack else Path(home).joinpath(*INBOX)) / name
+    target = (folder / 'output' / 'sessions' if pack else results(home)) / name
     target.mkdir(parents=True, exist_ok=False)
     (target / 'session.json').write_text(json.dumps(session, ensure_ascii=False, indent=1), encoding='utf-8')
     out(f'已记录到「{LAYERS[args.layer]}」：{text}')

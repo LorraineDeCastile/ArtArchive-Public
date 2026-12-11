@@ -90,7 +90,8 @@ def test_refresh_rejects_wrong_owner(monkeypatch):
     c=TestClient(main.app); c.cookies.set(main.REFRESH,settings.encrypt('fake'),path='/api')
     assert c.post('/api/session/refresh',json={},headers={'Origin':settings.base}).status_code==403
 
-def test_oauth_success_replay_and_account_scope(harness,monkeypatch):
+@pytest.mark.parametrize('inbox',[True,False])        # False: an archive arranged into the six folders has no import folder
+def test_oauth_success_replay_and_account_scope(harness,monkeypatch,inbox):
     c,db,pc,h,u=harness; settings=configured(monkeypatch); h={'Origin':settings.base}; calls=[]; claimed=set()
     def claim(table,method,data):
         assert table=='rpc/aa_claim_oauth_state' and method=='POST'
@@ -106,6 +107,7 @@ def test_oauth_success_replay_and_account_scope(harness,monkeypatch):
             assert params['path'] in ('/ArtArchiveData/ArtArchive','/ArtArchiveData/ArtArchive/00_待处理导入资料')
             name=params['path'].split('/')[-1]
             root=name=='ArtArchive'
+            if not root and not inbox: raise HTTPException(502,'pCloud 请求失败（错误码 2005）')
             return {'metadata':{'folderid':100 if root else 200,'parentfolderid':42 if root else 100,'name':name,'isfolder':True,'ismine':True,'isshared':False}}
         raise AssertionError('Unexpected cloud access')
     monkeypatch.setattr(main,'pc_call',pcloud)
@@ -118,6 +120,7 @@ def test_oauth_success_replay_and_account_scope(harness,monkeypatch):
     r=c.get(callback,follow_redirects=False)
     assert r.status_code==303,r.text
     assert settings.decrypt(db.tables['aa_connections'][0]['token_cipher'])=='synthetic-secret'
+    assert db.tables['aa_connections'][0]['inbox_id']==('200' if inbox else '0')
     assert 'synthetic-secret' not in r.text
     c.cookies.set(main.STATE,cookie,path='/')
     assert c.get(callback,follow_redirects=False).status_code==403

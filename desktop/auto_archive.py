@@ -12,7 +12,7 @@ def witness(asset, root):
     if not root or not path.startswith(prefix) or not asset.get('sha256'):
         return item
     parts=path[len(prefix):].split('/')
-    if parts[0] not in (*drive.ALLOWED,'03_参考素材'):return item
+    if parts[0] not in drive.ALLOWED:return item
     local=drive.resolve(root,parts,reading=True)
     if not local.is_file():return item
     original=local.stat()
@@ -39,7 +39,9 @@ def reconcile(cloud, root, inventory, snapshot, cancelled, progress, changed_pat
     receipts=state.latest(snapshot.get('events',[]))
     today=datetime.now(timezone.utc).date().isoformat()
     pending=[]
+    given_up=tuple('/'+drive.ROOT+'/'+name+'/' for name in drive.RETIRED)
     for a in snapshot.get('assets',[]):
+        if str(a.get('cloud_path','')).startswith(given_up):continue      # indexed long ago under a folder no longer kept
         proof=receipts.get(a['id'],{})
         if (state.status_for(a,receipts)!=state.MATCH or proof.get('created_at','')[:10]!=today
                 or a.get('cloud_path') in changed_paths):

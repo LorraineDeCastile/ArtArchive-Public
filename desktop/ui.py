@@ -186,7 +186,7 @@ class Studio:
         win.transient(self.root);win.bind('<Escape>',lambda _:win.destroy())
         body=tk.Frame(win,bg=theme.p.bg,padx=28,pady=22);body.pack(fill='both',expand=True)
         self.label(body,'更新记录',18).pack(anchor='w')
-        self.label(body,'当前版本 '+VERSION+'。需要回到上一个版本时，运行 pCloud「08_软件程序」中的「切换软件版本」。',10,theme.p.muted).pack(anchor='w',pady=(2,10))
+        self.label(body,'当前版本 '+VERSION+'。需要回到上一个版本时，运行 pCloud「'+drive.SOFTWARE+'」中的「切换软件版本」。',10,theme.p.muted).pack(anchor='w',pady=(2,10))
         for version,when,lines in NOTES:
             self.label(body,version+'  ·  '+when+('  ·  当前' if version==VERSION else ''),13,theme.p.accent if version==VERSION else theme.p.text).pack(anchor='w',pady=(12,4))
             for line in lines:
@@ -258,7 +258,7 @@ class Studio:
             fields[-1].bind('<Return>',lambda _:login())
             fields[0].focus_set()
             return
-        for title,fn in [('查看创作档案',lambda:self.go(PAGES[0])),('待确认的创作会话',self.organize),
+        for title,fn in [('查看创作档案',lambda:self.go(PAGES[0])),
                 ('导入创作文件',self.upload),('Google Drive 导入',self.google_import),('同步云端',self.sync_art),('导出创作报告',self.art_report)]:
             tk.Button(nav,text=title,anchor='w',padx=13,pady=9,relief='flat',bg=theme.p.panel,fg=theme.p.text,command=fn).pack(fill='x',padx=8,pady=2)
         for page in ('导入与设置',):
@@ -411,17 +411,6 @@ class Studio:
             self.root.wait_window(dlg)
         self.run('正在读取缩略图…',load,show)
 
-    def organize(self):
-        if self.busy:return
-        if not isinstance(self.desk,ArtistDesk):self.go(PAGES[0])
-        self.desk.organize()
-
-    def manual_sessions(self):
-        """Linking by hand is an advanced setting; day to day the background check does it."""
-        if self.busy:return
-        self.go(PAGES[0])
-        if hasattr(self.desk,'manual_sessions'):self.desk.manual_sessions()
-
     def art_report(self):
         if not isinstance(self.desk,ArtistDesk):self.go(PAGES[0])
         self.desk.report()
@@ -474,15 +463,9 @@ class Studio:
         self.label(self.body,'创作资料',14,theme.p.accent).pack(anchor='w',pady=(12,3))
         bar=self.row(self.body)
         self.button(bar,'导入文件',self.upload,True)
-        self.button(bar,'Codex 只读预览',self.scan)
-        self.button(bar,'手动关联 Codex 会话…',self.manual_sessions)
         self.button(bar,'pCloud 授权',lambda:webbrowser.open(SITE+'/#settings'))
         root=drive.locate()
-        self.drive_folder=tk.StringVar(value='自动分类')
-        if root:
-            self.label(self.body,'pCloud Drive 已挂载 · 导入位置',10,theme.p.accent).pack(anchor='w')
-            ttk.Combobox(self.body,textvariable=self.drive_folder,state='readonly',width=42,values=['自动分类',*drive.role_dirs(root)]).pack(anchor='w')
-        self.label(self.body,'选定的原件存入 pCloud 专用目录。ChatGPT 历史导入接口已预留。',10,theme.p.muted).pack(anchor='w')
+        self.label(self.body,'导入的文件存入你选择的角色文件夹。',10,theme.p.muted).pack(anchor='w')
         self.label(self.body,'本机缓存',14,theme.p.accent).pack(anchor='w',pady=(18,3))
         bar=self.row(self.body)
         box=ttk.Combobox(bar,values=(8,16,32,64,128,256),state='readonly',width=6)
@@ -557,15 +540,15 @@ class Studio:
         path=Path(chosen)
         roles=self.snapshot.get('characters',[])
         root=drive.locate()
-        target='自动分类'
-        if root:
-            choices=[('自动分类','自动分类'),*((v,v) for v in drive.role_dirs(root))]
-            target=self.choose('导入到哪个角色？',choices)
-            if target is None:return
+        if not root:
+            messagebox.showinfo('导入创作文件','请先登录本机 pCloud Drive。',parent=self.root);return
+        # a file goes into a role's folder: there is no folder for unsorted files any more
+        target=self.choose('导入到哪个角色？',[(v,v) for v in drive.role_dirs(root)])
+        if target is None:return
 
         def work():
             data,digest,fields,report=local.inspect_file(path,roles)
-            if target!='自动分类':fields['drive_role']=target
+            fields['drive_role']=target
             return self.cloud.upload(path.name,data,fields,digest)
         self.run('正在校验并上传…',work,self.imported)
 

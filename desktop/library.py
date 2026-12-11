@@ -15,7 +15,7 @@ from desktop.png_export import META as EXPORT_META, TAG as SOURCE_TAG, digest as
 from desktop.local import linked
 from desktop.stages import FOLDER as STAGES
 
-ROOTS=(drive.ROLES,'03_参考素材',drive.INBOX)
+ROOTS=(drive.ROLES,)
 RASTER={'.png','.jpg','.jpeg','.webp','.tiff','.tif','.gif','.bmp','.avif'}
 SOURCE={'.psd','.psb','.kra','.clip','.csp','.ai','.blend'}
 PREVIEW=RASTER|{'.psd','.psb'}
@@ -138,14 +138,16 @@ class Asset:
         return self.kind=='最终成品' and self.role and self.ext in PREVIEW and not SCREEN.search(self.name)
     @property
     def fingerprint(self):
-        return sha256(f'{self.key}|{self.stamp}|{self.size}|{self.digest}'.encode()).hexdigest()
+        return sha256(f'{drive.earlier(self.key)}|{self.stamp}|{self.size}|{self.digest}'.encode()).hexdigest()
 
 def inventory(index,snapshot,records):
     index_proofs={r['rel']:r.get('generated_hash') for r in index if r.get('generated_src')}
     prefix='/'+drive.ROOT+'/'
     projects={p['id']:p['name'] for p in snapshot.get('projects',[])}
     people={c['id']:c for c in snapshot.get('characters',[])}
-    remote={a.get('cloud_path',''):a for a in snapshot.get('assets',[]) if a.get('cloud_path')}
+    # an index row not yet pointed at the folder names of today is the row of the same file all the same
+    named=lambda path:prefix+drive.today(path[len(prefix):]) if path.startswith(prefix) else path
+    remote={named(a.get('cloud_path','')):a for a in snapshot.get('assets',[]) if a.get('cloud_path')}
     receipts=backup_state.latest(snapshot.get('events',[]))
     result=[];by_hash=defaultdict(list);visited=set()
     def add(row,meta,path):

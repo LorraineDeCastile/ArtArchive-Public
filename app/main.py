@@ -175,7 +175,7 @@ def status(u=Depends(user)):
     for table in ('aa_projects','aa_characters','aa_assets','aa_events','aa_records','aa_oauth_states'):
         u['db'].rows(table,select='owner',owner=eq(u['id']),limit=1)
     c=connection(u)
-    if c: Cloud(cfg,c).verify_inbox()
+    if c: Cloud(cfg,c).root_meta()          # the archive itself; the import folder is no longer part of it
     return {'database_verified':True,'archive_root':ROOT_PATH,'pcloud_scope_verified':bool(c),'version':'0.1.1'}
 
 @app.post('/api/pcloud/start')
@@ -203,13 +203,15 @@ def pcloud_callback(request:Request,code:str='',state:str='',hostname:str='',loc
     if existing and (existing['pc_uid']!=uid or existing['host']!=host): err(409,'不允许更换已关联的 pCloud 账号，以免混淆原始档案')
     if existing:
         row={**existing,'token_cipher':cfg.encrypt(token)}
-        Cloud(cfg,row).verify_inbox()
+        Cloud(cfg,row).root_meta()
     else:
         root=pc_call(host,token,'stat',{'path':ROOT_PATH})['metadata']
         if not private_owned(root) or root.get('name')!=ROOT_NAME or not root.get('isfolder') or not str(root.get('parentfolderid','')).isdigit() or int(root['parentfolderid'])<=0: err(403,'ArtArchive 目录必须由你拥有且未共享')
-        inbox=pc_call(host,token,'stat',{'path':ROOT_PATH+'/'+INBOX_NAME})['metadata']
-        if not private_owned(inbox) or not inbox.get('isfolder') or inbox.get('name')!=INBOX_NAME or str(inbox.get('parentfolderid'))!=str(root['folderid']): err(403,'专用导入目录不安全')
-        row={**own(u),'host':host,'pc_uid':uid,'token_cipher':cfg.encrypt(token),'root_id':str(root['folderid']),'inbox_id':str(inbox['folderid'])}
+        # An archive arranged into the six folders has no import folder: '0' names no folder, so web uploads are refused.
+        try: inbox=pc_call(host,token,'stat',{'path':ROOT_PATH+'/'+INBOX_NAME})['metadata']
+        except HTTPException: inbox=None
+        if inbox is not None and (not private_owned(inbox) or not inbox.get('isfolder') or inbox.get('name')!=INBOX_NAME or str(inbox.get('parentfolderid'))!=str(root['folderid'])): err(403,'专用导入目录不安全')
+        row={**own(u),'host':host,'pc_uid':uid,'token_cipher':cfg.encrypt(token),'root_id':str(root['folderid']),'inbox_id':str(inbox['folderid']) if inbox else '0'}
     u['db'].upsert('aa_connections',row,'owner')
     response=RedirectResponse('/?connected=1',303); response.delete_cookie(STATE,path='/'); return response
 

@@ -12,6 +12,7 @@ from desktop import drive,file_catalog as files,theme
 from desktop.role_panel import RolePanel
 from desktop.sidebar import SidebarTree
 from desktop.file_icons import draw_source, draw_symbol, draw_tile, file_palette
+from desktop.sidebar import padlock
 
 WORKERS=ThreadPoolExecutor(max_workers=3,thread_name_prefix='FileCatalog')
 
@@ -28,7 +29,9 @@ class FileBrowser:
         self.desk=desk;self.app=desk.app
         self.frame=tk.Frame(desk.frame,bg=theme.p.bg)
         self.key='file-tree-v1-'+desk.profile_id
-        self.catalog=files.Catalog.load(self.app.store.get(self.key,[]))
+        # what was listed before the archive was rearranged is shown under the names of today until it is read again
+        kept=[dict(row,rel=drive.today(row['rel'])) for row in self.app.store.get(self.key,[]) if isinstance(row.get('rel'),str)]
+        self.catalog=files.Catalog.load(row for row in kept if drive.LEGACY or row['rel'].split('/')[0] not in (*drive.FORMER,*drive.RETIRED))
         self.cwd='';self.selection='';self.desired=None
         self.view=tk.StringVar(value='缩略图');self.kind=tk.StringVar(value='所有类型')
         self.sort=tk.StringVar(value='编号');self.reverse=False
@@ -65,7 +68,9 @@ class FileBrowser:
             box=ttk.Combobox(bar,textvariable=var,values=opts,state='readonly',width=width)
             box.pack(side='left',padx=2);box.bind('<<ComboboxSelected>>',lambda _:self.render())
         self.order=ttk.Button(bar,text='↑',width=3,command=self.flip);self.order.pack(side='left')
-        tk.Label(bar,textvariable=self.caption,bg=theme.p.bg,fg=theme.p.muted).pack(side='right')
+        theme.ThumbnailScale(bar,self.desk.scale,self.schedule_paint).pack(side='right',padx=4)
+        tk.Label(bar,text='缩略图',bg=theme.p.bg,fg=theme.p.muted,font=('Microsoft YaHei UI',9)).pack(side='right')
+        tk.Label(bar,textvariable=self.caption,bg=theme.p.bg,fg=theme.p.muted).pack(side='right',padx=8)
         self.area=tk.Frame(center,bg=theme.p.preview);self.area.pack(fill='both',expand=True)
         self.canvas=tk.Canvas(self.area,bg=theme.p.preview,bd=0,highlightthickness=0)
         self.table=ttk.Treeview(self.area,columns=('name','type','date','size'),show='headings',selectmode='browse')
@@ -88,7 +93,8 @@ class FileBrowser:
         self.poster.pack(fill='x')
         self.info=tk.Text(right,wrap='word',bg=theme.p.panel,fg=theme.p.text,font=('Microsoft YaHei UI',10),bd=0,highlightthickness=0)
         self.action=ttk.Button(right,text='打开',command=lambda:self.open(self.selection));self.action.pack(side='bottom',fill='x')
-        ttk.Button(right,text='在资源管理器中定位',command=lambda:self.open(self.selection,'reveal')).pack(side='bottom',fill='x',pady=4)
+        self.reveal=ttk.Button(right,text='在资源管理器中定位',command=lambda:self.open(self.selection,'reveal'))
+        self.reveal.pack(side='bottom',fill='x',pady=4)
         self.info.pack(fill='both',expand=True,pady=(8,4))
         self.role_panel=RolePanel(right,self.desk)
 
@@ -142,12 +148,19 @@ class FileBrowser:
         if not self.tree.exists(rootid):self.tree.insert('','end',iid=rootid,text='ArtArchive',open=True)
         self.tree.set_node(rootid,'ArtArchive',self.catalog.counts[''])
         desired={rootid}
+        # The folders of the archive in two groups: her work, and what the program keeps for itself (locked).
+        for group in files.GROUPS:
+            iid='#'+group;desired.add(iid)
+            if not self.tree.exists(iid):self.tree.insert(rootid,'end',iid=iid,open=True)
+            self.tree.set_node(iid,group,None,'group')
         for e in sorted((x for x in self.catalog.entries.values() if x.folder),key=lambda x:(x.rel.count('/'),x.rel.casefold())):
-            iid='/'+e.rel;parent='/'+e.parent if e.parent else rootid
+            kept=files.locked(e.rel)
+            iid='/'+e.rel;parent='/'+e.parent if e.parent else '#'+files.GROUPS[kept]
             if not self.tree.exists(parent):continue
             desired.add(iid)
             if not self.tree.exists(iid):self.tree.insert(parent,'end',iid=iid)
-            self.tree.set_node(iid,e.name,self.catalog.counts[e.rel])
+            elif self.tree.parent(iid)!=parent:self.tree.move(iid,parent,'end')
+            self.tree.set_node(iid,e.name,None if kept else self.catalog.counts[e.rel],'lock' if kept else 'folder')
         def prune(parent):
             for child in self.tree.get_children(parent):
                 if child not in desired:self.tree.delete(child)
@@ -163,7 +176,11 @@ class FileBrowser:
 
     def on_tree(self,_):
         selection=self.tree.selection()
-        if selection and selection[0][1:]!=self.cwd:self.go(selection[0][1:])
+        if not selection or selection[0].startswith('#'):return      # a group heading
+        if files.locked(selection[0][1:]):                            # shown, not entered
+            if self.cwd:self.go('')
+            self.select(selection[0][1:]);return
+        if selection[0][1:]!=self.cwd:self.go(selection[0][1:])
 
     def follow(self,project,role):
         target=self.catalog.role_path(project,role) if role else drive.ROLES+'/'+project
@@ -172,6 +189,7 @@ class FileBrowser:
         else:self.desired=(project,role)
 
     def go(self,folder):
+        if files.locked(folder):return
         self.desired=None;self.cwd=folder;self.selection=''
         self.canvas.delete('all');self.display={};self.drawn=[]
         self.canvas.yview_moveto(0);self.table.yview_moveto(0)
@@ -189,6 +207,7 @@ class FileBrowser:
 
     def render(self):
         self.rows=self.catalog.rows(self.cwd,self.kind.get(),self.desk.query.get().strip(),self.sort.get(),self.reverse)
+        self.rows.sort(key=lambda e:files.locked(e.rel))      # what the program keeps comes last, whatever the order
         for child in self.pathbar.winfo_children():child.destroy()
         for key,button in self.view_buttons.items():button.configure(style='SelectedMode.TButton' if key==self.view.get() else 'Mode.TButton')
         ttk.Button(self.pathbar,text='↑',width=3,command=lambda:self.go(self.cwd.rpartition('/')[0])).pack(side='left')
@@ -213,10 +232,12 @@ class FileBrowser:
             self.table.pack(fill='both',expand=True)
             old=set(self.table.get_children())
             for i,e in enumerate(self.rows):
-                values=(e.name,e.ext[1:].upper() or e.kind,self.date(e),self.amount(e))
+                kept=files.locked(e.rel)
+                values=(e.name,'软件维护 · 已锁定' if kept else e.ext[1:].upper() or e.kind,self.date(e),self.amount(e))
                 if e.rel in old:
-                    old.remove(e.rel);self.table.item(e.rel,values=values);self.table.move(e.rel,'',i)
-                else:self.table.insert('',i,iid=e.rel,values=values)
+                    old.remove(e.rel);self.table.item(e.rel,values=values,tags=('locked',) if kept else ());self.table.move(e.rel,'',i)
+                else:self.table.insert('',i,iid=e.rel,values=values,tags=('locked',) if kept else ())
+            self.table.tag_configure('locked',foreground=theme.p.muted)
             for iid in old:self.table.delete(iid)
             if self.selection and self.table.exists(self.selection):self.table.selection_set(self.selection)
         else:
@@ -226,7 +247,7 @@ class FileBrowser:
             else:self.schedule_paint()
         self.inspect()
 
-    def amount(self,e):return f'{self.catalog.counts[e.rel]} 个文件' if e.folder else size_label(e.size)
+    def amount(self,e):return '由软件管理' if files.locked(e.rel) else f'{self.catalog.counts[e.rel]} 个文件' if e.folder else size_label(e.size)
     def date(self,e):return datetime.fromtimestamp(e.stamp/1e9).strftime('%Y-%m-%d %H:%M')
     def wheel(self,e):self.scroll_view('scroll',-int(e.delta/120)*3,'units')
     def scroll_view(self,*args):
@@ -255,7 +276,21 @@ class FileBrowser:
             photo=ImageTk.PhotoImage(tile,master=c);refs[e.rel]=photo;c.create_image(x,y,image=photo)
         elif e.ext in files.library.LAYERED:
             draw_source(c,x,y-8,max(24,min(72,w*.5,h*.55)),e.ext[1:].upper()+' · '+size_label(e.size))
+        elif files.locked(e.rel):self.locked_glyph(c,x,y,min(128,w,h*128/84),refs,e.rel)
         else:self.glyph(c,e,x,y,min(128,w,h*128/84) if e.folder else 24)
+
+    def locked_glyph(self,c,x,y,size,refs,key):
+        """A folder the program keeps: the folder shape in grey, with a padlock on it."""
+        from PIL import Image, ImageDraw
+        scale=3;width=max(8,round(size));height=round(width*84/128);unit=width/128*scale
+        image=Image.new('RGBA',(width*scale,height*scale));draw=ImageDraw.Draw(image)
+        grey=theme.p.line;front=theme.p.selected
+        box=lambda coords,fill:draw.rounded_rectangle(tuple(round(v*unit) for v in coords),radius=round(7*unit),fill=fill)
+        box((0,15,128,84),grey);box((0,0,47,35),grey);box((0,24,128,84),front)
+        image=image.resize((width,height),Image.Resampling.LANCZOS)
+        edge=max(12,round(height*.42));lock=Image.new('RGBA',(edge,edge),theme.p.muted);lock.putalpha(padlock(edge))
+        image.alpha_composite(lock,((width-edge)//2,round(height*.64-edge/2)))
+        photo=ImageTk.PhotoImage(image,master=c);refs[key]=photo;c.create_image(x,y,image=photo)
 
     def paint(self):
         if self.paint_event is not None:self.frame.after_cancel(self.paint_event)
@@ -263,7 +298,7 @@ class FileBrowser:
         if self.view.get()!='缩略图' or not self.frame.winfo_ismapped():return
         c=self.canvas;c.delete('all');self.display={};self.drawn=[];c.symbol_photos=[]
         surface,card,_,_=file_palette();c.configure(bg=surface)
-        width=max(1,c.winfo_width());self.cols=max(1,(width-16)//160);self.cellwidth=(width-16)/self.cols
+        width=max(1,c.winfo_width());self.cols=max(1,(width-16)//max(90,int(self.desk.scale.get())+10));self.cellwidth=(width-16)/self.cols
         tileheight=round((self.cellwidth-10)*.8)
         self.cellheight=tileheight+33
         folders=[e for e in self.rows if e.folder]
@@ -276,13 +311,19 @@ class FileBrowser:
             listing=self.catalog.descendant_files(self.cwd,self.kind.get(),self.sort.get(),self.reverse)
         sections=[]
         top=10
-        for group,title in [(folders,''),(listing,'文件预览' if overview and folders else '')]:
+        groups=[(folders,'',True),(listing,'文件预览' if overview and folders else '',False)]
+        if not self.cwd and not self.desk.query.get().strip():
+            # The archive itself: her work, then the three folders the program keeps (greyed, locked).
+            kept=[e for e in folders if files.locked(e.rel)]
+            groups=[([e for e in folders if not files.locked(e.rel)],files.GROUPS[0],True),
+                    (kept,files.GROUPS[1]+'　已锁定 · 由软件自行管理',True),(listing,'',False)]
+        for group,title,foldered in groups:
             if not group:continue
             if title:
-                c.create_line(10,top+2,width-10,top+2,fill=theme.p.line)
+                if top>10:c.create_line(10,top+2,width-10,top+2,fill=theme.p.line)
                 c.create_text(12,top+18,anchor='w',text=title,fill=theme.p.muted,font=('Microsoft YaHei UI',9))
                 top+=34
-            rowheight=145 if group is folders else self.cellheight
+            rowheight=145 if foldered else self.cellheight
             sections.append((top,group,rowheight))
             top+=((len(group)+self.cols-1)//self.cols)*rowheight+4
         c.configure(scrollregion=(0,0,width,max(top,c.winfo_height())))
@@ -303,7 +344,7 @@ class FileBrowser:
                 self.draw_image(c,e,x,top+(52 if e.folder else tileheight/2+4),self.cellwidth-10,84 if e.folder else tileheight-8,self.display)
                 cap=max(9,int(self.cellwidth/11))
                 name=e.name if len(e.name)<=cap else e.name[:cap-2]+'…'
-                c.create_text(x,top+(112 if e.folder else tileheight+19),text=name,fill=theme.p.text,font=('Microsoft YaHei UI',9))
+                c.create_text(x,top+(112 if e.folder else tileheight+19),text=name,fill=theme.p.muted if files.locked(e.rel) else theme.p.text,font=('Microsoft YaHei UI',9))
         if not self.rows and not listing:
             c.create_text(width/2,46,text='此处暂无文件',fill=theme.p.muted,font=('Microsoft YaHei UI',10))
 
@@ -326,8 +367,12 @@ class FileBrowser:
                 self.role_panel.show(cover);return
         self.role_panel.place_forget()
         self.poster.delete('all');self.poster.symbol_photos=[];self.large={}
-        self.action.configure(state='normal' if e else 'disabled')
-        if e:
+        self.action.configure(state='normal' if e and not files.locked(e.rel) else 'disabled')
+        self.reveal.configure(state='disabled' if e and files.locked(e.rel) else 'normal')
+        if e and files.locked(e.rel):
+            self.locked_glyph(self.poster,max(80,self.poster.winfo_width()/2),72,88,self.large,e.rel)
+            parts=[e.name,files.LOCKED_NOTE]
+        elif e:
             self.draw_image(self.poster,e,max(80,self.poster.winfo_width()/2),72,max(150,self.poster.winfo_width()-8),138,self.large)
             project,role=e.owner
             parts=[e.name,e.kind+(' · '+e.ext[1:].upper() if e.ext else ''),self.amount(e),self.date(e)]
@@ -345,6 +390,7 @@ class FileBrowser:
     def menu(self,event,rel):
         if not rel:return
         self.select(rel);e=self.catalog.entries[rel]
+        if files.locked(rel):return                      # nothing can be done to it from here
         actions=[('进入文件夹' if e.folder else '使用默认程序打开',lambda:self.open(rel))]
         if e.ext in files.VIDEOS:actions.append(('预览视频',lambda:self.open(rel,'play')))
         if e.ext in ('.psd','.psb'):actions.append(('使用 Photoshop 打开',lambda:self.open(rel,'ps')))
@@ -353,7 +399,7 @@ class FileBrowser:
 
     def open(self,rel,action='open'):
         e=self.catalog.entries.get(rel)
-        if not e:return
+        if not e or files.locked(rel):return
         if e.folder and action=='open':self.go(rel);return
         try:
             path=files.resolve(self.mounted(),rel)

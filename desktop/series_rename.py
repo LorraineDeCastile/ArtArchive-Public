@@ -33,7 +33,7 @@ def exemplars(root):
     changed = 0
     for series in model.series_names(root):
         try:
-            items = model.exemplars(root, series)
+            items = model.exemplars(root, series, stored=True)
         except (OSError, ValueError, KeyError):
             continue
         fresh = [dict(item, path=drive.current(root, item['path'])) if isinstance(item.get('path'), str) else item for item in items]

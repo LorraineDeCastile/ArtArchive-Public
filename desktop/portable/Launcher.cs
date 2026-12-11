@@ -30,9 +30,21 @@ static class DiskRules {
     }
 }
 
+static class Layout {
+    // The archive's folders under today's names, then under the names they had before the six folders: a
+    // launcher of this version opens the archive before and after it is rearranged.
+    internal static readonly string[] Software={"05_软件程序","08_软件程序"}, Roles={"01_角色创作档案","04_角色创作档案"};
+
+    internal static string First(string root,string[] names,string below,Func<string,bool> exists) {
+        foreach(var name in names)
+            if(exists(below==null ? Path.Combine(root,name) : Path.Combine(root,name,below))) return name;
+        return null;
+    }
+}
+
 class Portable {
     const string Relative = @"ArtArchiveData\ArtArchive";
-    const string Software = "08_软件程序", Components = "程序运行组件", Versions = "历史软件版本";
+    const string Components = "程序运行组件", Versions = "历史软件版本";
     const string Library = "2e3bf3b1-1d74-476c-9e26-3f2552f325b1";
     static readonly string Self = Assembly.GetExecutingAssembly().Location;
 #if PREVIEW
@@ -50,11 +62,15 @@ class Portable {
     static readonly string Local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ArtArchive-Public","Launcher");
 #endif
 
+    static string Software(string root) {
+        return Layout.First(root,Layout.Software,Path.Combine(Components,"library.id"),File.Exists);
+    }
+
     static bool Matches(string root) {
         try {
-            var marker=Path.Combine(root,Software,Components,"library.id");
-            return Directory.Exists(Path.Combine(root,"04_角色创作档案"))
-                && File.Exists(marker) && File.ReadAllText(marker).Trim()==Library
+            var software=Software(root);
+            return software!=null && Layout.First(root,Layout.Roles,null,Directory.Exists)!=null
+                && File.ReadAllText(Path.Combine(root,software,Components,"library.id")).Trim()==Library
                 && string.Equals(new DriveInfo(Path.GetPathRoot(root)).VolumeLabel,"pCloud Drive",StringComparison.OrdinalIgnoreCase);
         } catch (IOException) {return false;} catch (UnauthorizedAccessException) {return false;}
     }
@@ -285,7 +301,14 @@ class Portable {
         try {
             File.Copy(Path.Combine(folder,"ArtArchive.exe"),temp,false);
             if(new FileInfo(temp).Length!=size || Hash(temp)!=expected) throw new InvalidDataException("程序组件校验不符，请等待云盘同步完成");
-            if(File.Exists(app)) File.Replace(temp,app,null);
+            // Opened twice in a row, two launchers copy at once: the one that finishes second finds the program
+            // already there and running. The same verified file is used as it is, not replaced.
+            if(File.Exists(app) && new FileInfo(app).Length==size && Hash(app)==expected) return app;
+            if(File.Exists(app)) {
+                try {File.Replace(temp,app,null);}
+                catch(IOException) {if(Hash(app)!=expected) throw;}
+                catch(UnauthorizedAccessException) {if(Hash(app)!=expected) throw;}
+            }
             else {try {File.Move(temp,app);} catch(IOException) {if(!File.Exists(app)||Hash(app)!=expected) throw;}}
         } finally {if(File.Exists(temp)) File.Delete(temp);}
         return app;
@@ -477,7 +500,7 @@ class Portable {
             if(args.SequenceEqual(new[]{"--storage"})) {stage="storage-settings";SelectStorage(root);return 0;}
             if(root==null && !localBundle)
                 throw new IOException("未找到此 ArtArchive 档案库。请先登录 pCloud Drive，等待软件目录可用，再重新打开预览版。");
-            string channel=localBundle ? Path.GetDirectoryName(Self) : Path.Combine(root,Software,Channel);
+            string channel=localBundle ? Path.GetDirectoryName(Self) : Path.Combine(root,Software(root),Channel);
             if(!localBundle) {stage="confirm-publisher";Trust(channel,quiet);}
             stage="read-version";
             string pointer=Path.Combine(channel,Pointer);
@@ -534,7 +557,7 @@ class Portable {
             }
             if(root==null && !localBundle)
                 throw new IOException("未找到此 ArtArchive 档案库。请先登录 pCloud Drive，等待软件目录可用，再重新打开。");
-            string software=localBundle ? Path.GetDirectoryName(Self) : Path.Combine(root,Software);
+            string software=localBundle ? Path.GetDirectoryName(Self) : Path.Combine(root,Software(root));
             stage="choose-disk";
             string runtimeRoot=RuntimeRoot(root,quiet);
             if(name=="创建桌面快捷方式") {

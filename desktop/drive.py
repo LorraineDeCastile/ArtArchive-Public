@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import sys
 import tempfile
 import time
 
@@ -12,10 +13,63 @@ from desktop.local import MAX_FILE, linked
 
 LIBRARY = '2e3bf3b1-1d74-476c-9e26-3f2552f325b1'
 ROOT = 'ArtArchiveData/ArtArchive'
-SOFTWARE = '08_软件程序'
-ROLES = '04_角色创作档案'
-INBOX = '00_待处理导入资料'
-CODEX = '02_Codex原始记录'
+# The six folders of the archive (the owner, 2026-12-11). The first three hold her work and are browsed; the
+# last three are kept by the program and are shown locked.
+ROLES = '01_角色创作档案'
+STYLE = '02_美术风格库'
+PACKS = '03_创作任务包'
+BACKUPS = '04_数据库备份'
+SOFTWARE = '05_软件程序'
+DEVELOPMENT = '06_软件开发档案'
+CREATIVE = (ROLES, STYLE, PACKS)
+MAINTENANCE = (BACKUPS, SOFTWARE, DEVELOPMENT)
+# What the six were called before the archive was rearranged. A path written down under a former name (the
+# database index, a chosen exemplar, a picture a record points to) is read as the name of today.
+FORMER = {'04_角色创作档案': ROLES, '10_系列风格库': STYLE, '11_创作任务包': PACKS, '07_数据库备份': BACKUPS,
+          '08_软件程序': SOFTWARE, '09_软件开发档案': DEVELOPMENT}
+# Folders that were given up. Nothing creates, scans or fills them any more.
+RETIRED = ('00_待处理导入资料', '01_ChatGPT原始记录', '02_Codex原始记录', '03_参考素材', '05_版权证据报告', '06_商业授权档案')
+COMPONENTS = '程序运行组件'
+# What was learnt from the sessions she imported (her words about the art, the AI's art replies, which session
+# belongs to which role): kept with the style library, which is what reads it.
+LEARNING = (STYLE, '会话学习资料')
+# What an assistant hands back without a task pack of its own: inside the task-pack folder.
+RESULTS = (PACKS, '任务包结果')
+SIX = (ROLES, STYLE, PACKS, BACKUPS, SOFTWARE, DEVELOPMENT)      # the names of today, whatever this run uses
+TODAY_LEARNING, TODAY_RESULTS = LEARNING, RESULTS
+# Where those two lay before the archive was rearranged; the rearrangement moves them.
+FORMER_LEARNING = ('02_Codex原始记录', 'ArtArchive会话索引')
+FORMER_RESULTS = ('00_待处理导入资料', '任务包结果')
+LEGACY = False
+
+
+def legacy():
+    """Let this run of the program work on an archive that has not been rearranged yet: every folder under the
+    name it still has. Called once, before any other module of the program is imported (see settle), because
+    they build on these names. Nothing is created under a former name that was not there already."""
+    global ROLES, STYLE, PACKS, BACKUPS, SOFTWARE, DEVELOPMENT, CREATIVE, MAINTENANCE, LEARNING, RESULTS, ALLOWED, LEGACY
+    if LEGACY:
+        return
+    late = [name for name in ('desktop.library', 'desktop.style.storage', 'desktop.contributions') if name in sys.modules]
+    if late:
+        raise RuntimeError('the layout of the archive is settled before the program is loaded: ' + ', '.join(late))
+    old = {new: name for name, new in FORMER.items()}
+    ROLES, STYLE, PACKS, BACKUPS, SOFTWARE, DEVELOPMENT = (old[name] for name in (ROLES, STYLE, PACKS, BACKUPS, SOFTWARE, DEVELOPMENT))
+    CREATIVE, MAINTENANCE = (ROLES, STYLE, PACKS), (BACKUPS, SOFTWARE, DEVELOPMENT)
+    LEARNING, RESULTS, ALLOWED, LEGACY = FORMER_LEARNING, FORMER_RESULTS, (ROLES,), True
+
+
+def settle():
+    """Find out, at the start of the program, which names the archive on this computer uses. Returns the archive."""
+    from desktop import preview
+    if preview.active():
+        return None                                  # the synthetic archive is always built with the six folders
+    root = locate()
+    if root is not None and not (root / SIX[0]).is_dir():
+        legacy()
+    return root
+
+
 # The owner's character-illustration series. Their sessions are filed by themselves and they share one style
 # library, kept under the first series found in this order.
 CHARACTER_SERIES = (('水浒', '水滸'), ('三国', '三國'), ('商业', '商業', '约稿', '約稿', '委托', '委託'))
@@ -25,7 +79,49 @@ COMMISSIONED = CHARACTER_SERIES[2]
 
 def commissioned(series):
     return any(word in series for word in COMMISSIONED)
-ALLOWED = (ROLES, INBOX, CODEX)
+ALLOWED = (ROLES,)
+
+
+def place(root, name):
+    """One of the six folders as it lies in this archive: under its name, or still under its former one when
+    the archive has not been rearranged yet. For finding the archive, for the release tools and for the
+    rearrangement itself; everything else works on a rearranged archive only."""
+    root = Path(root)
+    if not (root / name).is_dir():
+        for old, new in FORMER.items():
+            other = old if new == name else new if old == name else None
+            if other and (root / other).is_dir():
+                return root / other
+    return root / name
+
+
+MOVED = '档案库已在另一台电脑上整理为六个目录，请关闭并重新打开 ArtArchive'
+
+
+def overtaken(root):
+    """Whether the archive was rearranged, on another computer, under a program that still works on the former
+    names. Such a program writes nothing more: a former folder must not be made again."""
+    return LEGACY and (Path(root) / SIX[0]).is_dir()
+
+
+def arranged(root):
+    """Whether the archive has the six folders under today's names and none of the folders given up."""
+    root = Path(root)
+    return all((root / name).is_dir() for name in SIX) and not any(os.path.lexists(root / name) for name in (*FORMER, *RETIRED))
+
+
+def today(text):
+    """A path below the archive, written down at any time, with its first folder under today's name."""
+    if not isinstance(text, str) or not text or LEGACY:
+        return text
+    first, slash, rest = text.partition('/')
+    return FORMER.get(first, first) + slash + rest
+
+def earlier(text):
+    """A path below the archive under the name its first folder had before the rearrangement: what a computer
+    cached under it (thumbnails) is found again instead of being made anew."""
+    first, slash, rest = text.partition('/')
+    return next((old for old, new in FORMER.items() if new == first), first) + slash + rest
 
 def safe_part(name):
     return (isinstance(name,str) and 0<len(name)<=200 and not re.search(r'[<>:"/\\|?*\x00-\x1f]',name)
@@ -49,8 +145,8 @@ def locate():
         if label.value.casefold()!='pcloud drive':
             continue
         try:
-            marker=root/SOFTWARE/'程序运行组件'/'library.id'
-            if (root/ROLES).is_dir() and marker.read_text(encoding='ascii').strip()==LIBRARY:
+            marker=place(root,SOFTWARE)/COMPONENTS/'library.id'
+            if place(root,ROLES).is_dir() and marker.read_text(encoding='ascii').strip()==LIBRARY:
                 return root
         except OSError:
             continue
@@ -96,11 +192,11 @@ def renames(root,fresh=False):
 def current(root,text):
     """A stored role ('项目目录/角色目录') or path below the roles folder as it is named now."""
     if not isinstance(text,str) or not text:return text
-    parts=text.split('/')
-    place=1 if parts[0]==ROLES else 0
-    if len(parts)>place:
-        new=renames(root).get(parts[place])
-        if new:parts[place]=new
+    parts=today(text).split('/')
+    at=1 if parts[0]==ROLES else 0
+    if len(parts)>at:
+        new=renames(root).get(parts[at])
+        if new:parts[at]=new
     return '/'.join(parts)
 
 def rename_series(root,old,new):
@@ -127,7 +223,10 @@ def rename_series(root,old,new):
     finally:_renames.pop(str(root),None)
 
 def resolve(root,parts,*,reading=False):
-    if not parts or parts[0] not in ((*ALLOWED,'03_参考素材') if reading else ALLOWED) or not all(map(safe_part,parts)):
+    if overtaken(root):raise ValueError(MOVED)
+    parts=today('/'.join(parts)).split('/') if parts and all(isinstance(p,str) for p in parts) else parts      # written down under a former name
+    if (not parts or not all(map(safe_part,parts))
+            or not (parts[0] in ALLOWED or tuple(parts[:2])==LEARNING or (reading and parts[0]==STYLE))):
         raise ValueError('档案路径超出允许范围')
     if len(parts)>1 and parts[0]==ROLES and parts[1] in renames(root):
         parts=[parts[0],renames(root)[parts[1]],*parts[2:]]      # stored under the directory's earlier name
@@ -142,7 +241,7 @@ def existing_file(root, size, digest):
     # Compare content even when an earlier import used a different name or role.
     def failed(error):
         raise error
-    for area in (*ALLOWED, '03_参考素材'):
+    for area in ALLOWED:
         base=root/area
         if not base.is_dir() or linked(base):continue
         for folder, dirs, names in os.walk(base,onerror=failed):
@@ -171,7 +270,7 @@ def write(root,name,data,digest,role=''):
             raise ValueError('请选择现有系列和角色')
         parts=[ROLES,*folders]
     else:
-        parts=[CODEX if name.lower().endswith('.jsonl') or name.startswith('ArtArchiveV3-') else INBOX]
+        raise ValueError('请选择要存入的角色')      # there is no folder for unsorted files any more
     suffix=Path(name).suffix.lower()
     filename=digest+(suffix if re.fullmatch(r'\.[a-z0-9]{1,12}',suffix) else '')
     target=resolve(root,[*parts,filename])
