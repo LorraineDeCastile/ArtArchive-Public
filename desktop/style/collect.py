@@ -117,7 +117,7 @@ def latest_any(root, role):
             if drive.linked(path):
                 continue
             doc = contributions.read_json(path)
-            if doc.get('schema') == contributions.SCHEMA and doc.get('role') == role:
+            if doc.get('schema') == contributions.SCHEMA and drive.current(root, doc.get('role')) == role:
                 docs.append(doc)
     return contributions.combined(docs)
 

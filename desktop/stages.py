@@ -5,7 +5,7 @@
     3  本人精修最终完稿      her finished work after painting and refining in Photoshop
 
 This is for her private creations only. A commercial contract project keeps the folders and files she made for
-the contract: it gets no three-stage record, and nothing in it is named, moved or changed (see `commercial`).
+the contract: it gets no three-stage record, and nothing in it is named, moved or changed. Which it is, the project directory says (see `commercial`).
 
 Nothing here is recognised or paired by the program (the owner's decision of 2026-12-11): she picks or drops a
 picture into a stage, and a stage without a picture stays empty. The record lives in the role's own
@@ -34,31 +34,18 @@ STAGES = (('1', 'GPT初始采用稿', '按你的提示词生成，被你选中�
 LABELS = {number: label for number, label, _ in STAGES}
 PICTURES = ('.png', '.jpg', '.jpeg', '.webp')
 MAX_COPY = 1024 ** 3
-COMMERCIAL = ('商业', '约稿', '委托')    # a series named like this is commissioned work
-CONTRACTS = ('蔡文姬',)                # roles the owner named herself (2026-12-11:「蔡文姬属于商业合同项目」); she adds by saying so
-LICENCE = '商业授权'                   # 4.商业授权档案 by the archive's convention
-CONTRACT = '商业合同项目沿用现有目录，不使用三阶段创作记录'
+CONTRACT = '商业约稿项目沿用现有目录，不使用三阶段创作记录'
 
 
-def present(names):
-    """Whether a folder with these entries holds anything of hers (system leftovers do not count)."""
-    return any(not n.startswith('.') and n.casefold() not in ('desktop.ini', 'thumbs.db') for n in names)
-
-
-def commercial(series, licensed, name=''):
-    """Whether a role is a commercial contract project and not a private creation (the owner's distinction of
-    2026-12-11): she named it as one, its series is named as commissioned work, or its licence folder holds
-    something. name: the role, or its folder's name. Her real 蔡文姬 has neither sign in its folders (the
-    read-only check of 2026-12-11 counted none), so what she said is kept here as she said it."""
-    return any(word in name for word in CONTRACTS) or any(word in series for word in COMMERCIAL) or bool(licensed)
+def commercial(series):
+    """Whether a role is commissioned work and not a private creation: decided by the project directory it
+    lies in alone (the owner, 2026-12-11:「直接根据项目目录区分商业约稿与私人创作」). No role is named in code."""
+    return drive.commissioned(series)
 
 
 def contract(root, role):
-    """`commercial` for a role as it is on the Drive."""
-    base = drive.resolve(root, [drive.ROLES, *role.split('/')], reading=True)
-    licensed = any(present(e.name for e in p.iterdir()) for p in base.iterdir()
-                   if LICENCE in p.name and p.is_dir() and not linked(p)) if base.is_dir() else False
-    return commercial(role.split('/')[0], licensed, role.split('/')[-1])
+    """`commercial` for a role path '系列/角色目录'."""
+    return commercial(role.split('/')[0])
 
 
 def folder(root, role):

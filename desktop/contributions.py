@@ -133,8 +133,10 @@ def _index(root,owner):
         if sources.linked(path):continue
         doc=read_json(path)
         if doc.get('owner')!=owner_key(owner) or sources.identifiers(doc.get('session',''))!=[doc['session']]:continue
-        if doc.get('schema')==DISMISSED:refused.add((doc['session'],doc.get('role','')))
-        elif doc.get('schema')==SCHEMA:(automatic if doc.get('auto') else chosen)[doc['session'],doc.get('role','')]=doc
+        role=drive.current(root,doc.get('role',''))          # a link made before its project directory was renamed
+        if role!=doc.get('role',''):doc=dict(doc,role=role)
+        if doc.get('schema')==DISMISSED:refused.add((doc['session'],role))
+        elif doc.get('schema')==SCHEMA:(automatic if doc.get('auto') else chosen)[doc['session'],role]=doc
     return chosen,automatic,refused
 
 def links(root,owner):
@@ -174,7 +176,7 @@ def versions(root,role,owner):
         key=str(p)
         if key not in _READ:_READ[key]=read_json(p)
         doc=_READ[key]
-        if doc.get('schema')==SCHEMA and doc.get('role')==role:docs.append(doc)
+        if doc.get('schema')==SCHEMA and drive.current(root,doc.get('role'))==role:docs.append(doc)
     return docs
 
 def newest(docs,device=None):

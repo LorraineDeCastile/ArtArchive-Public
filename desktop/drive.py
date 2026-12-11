@@ -1,10 +1,12 @@
 """Mounted pCloud archive access. File writes never replace existing artwork."""
 import ctypes
 from hashlib import file_digest, sha256
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import tempfile
+import time
 
 from desktop.local import MAX_FILE, linked
 
@@ -16,7 +18,13 @@ INBOX = '00_待处理导入资料'
 CODEX = '02_Codex原始记录'
 # The owner's character-illustration series. Their sessions are filed by themselves and they share one style
 # library, kept under the first series found in this order.
-CHARACTER_SERIES = (('水浒', '水滸'), ('三国', '三國'))
+CHARACTER_SERIES = (('水浒', '水滸'), ('三国', '三國'), ('商业', '商業', '约稿', '約稿', '委托', '委託'))
+# A project directory named like this holds commissioned work: its roles keep the folders made for each contract.
+# They are her character illustrations all the same, so they are filed and share the style library like the others.
+COMMISSIONED = CHARACTER_SERIES[2]
+
+def commissioned(series):
+    return any(word in series for word in COMMISSIONED)
 ALLOWED = (ROLES, INBOX, CODEX)
 
 def safe_part(name):
@@ -56,9 +64,73 @@ def role_dirs(root):
                   if safe_part(series.name) and not linked(series) and series.is_dir()
                   for role in series.iterdir() if safe_part(role.name) and not linked(role) and role.is_dir())
 
+# A project directory that was given a new name through the program. What was stored earlier under the old name
+# (session links, role records, chosen exemplars, pictures a record points to) is written once and never
+# changed, so it is read as the new name instead. The note lies beside the project directories.
+RENAMES='项目目录改名记录.json'
+RENAME_SCHEMA='artarchive.series-renames/1'
+_renames={}
+
+def _rename_notes(root):
+    path=root/ROLES/RENAMES
+    try:
+        if linked(path) or path.stat().st_size>1024**2:return []
+        doc=json.loads(path.read_bytes())
+    except (OSError,ValueError):return []
+    items=doc.get('renames') if isinstance(doc,dict) and doc.get('schema')==RENAME_SCHEMA else None
+    return [i for i in items if isinstance(i,dict) and all(isinstance(i.get(k),str) and safe_part(i[k]) for k in ('from','to'))] if isinstance(items,list) else []
+
+def renames(root,fresh=False):
+    """{earlier name of a project directory: its name now}. Only a name that is no longer a directory counts:
+    should she make a new directory under an old name later, that one is itself again."""
+    key=str(root);held=_renames.get(key);now=time.monotonic()
+    if held and not fresh and now-held[0]<5:return held[1]
+    mapping={}
+    for item in _rename_notes(root):
+        mapping={old:(item['to'] if new==item['from'] else new) for old,new in mapping.items()}
+        mapping[item['from']]=item['to']
+    mapping={old:new for old,new in mapping.items() if old!=new and not os.path.lexists(root/ROLES/old) and (root/ROLES/new).is_dir()}
+    _renames[key]=(now,mapping)
+    return mapping
+
+def current(root,text):
+    """A stored role ('项目目录/角色目录') or path below the roles folder as it is named now."""
+    if not isinstance(text,str) or not text:return text
+    parts=text.split('/')
+    place=1 if parts[0]==ROLES else 0
+    if len(parts)>place:
+        new=renames(root).get(parts[place])
+        if new:parts[place]=new
+    return '/'.join(parts)
+
+def rename_series(root,old,new):
+    """Give one project directory under the roles folder a new name. Only that directory's name changes:
+    nothing inside it is opened, moved, renamed or rewritten. The note is written first, so that what refers
+    to the old name is never left without its way to the new one."""
+    if not all(map(safe_part,(old,new))) or old==new:raise ValueError('目录名称无效')
+    source,target=root/ROLES/old,root/ROLES/new
+    if linked(root/ROLES) or not os.path.lexists(source) or linked(source) or not source.is_dir():raise ValueError(f'找不到项目目录「{old}」')
+    if os.path.lexists(target):raise ValueError(f'已经有名为「{new}」的目录，没有改名')
+    notes=_rename_notes(root)
+    def keep(items):
+        data=json.dumps(dict(schema=RENAME_SCHEMA,renames=items),ensure_ascii=False,indent=1).encode('utf-8')
+        fd,temp=tempfile.mkstemp(dir=root/ROLES,prefix='.aa-',suffix='.tmp')
+        try:
+            with os.fdopen(fd,'wb') as out:out.write(data);out.flush();os.fsync(out.fileno())
+            os.replace(temp,root/ROLES/RENAMES)
+        finally:Path(temp).unlink(missing_ok=True)
+    keep([*notes,{'from':old,'to':new,'time':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}])
+    try:os.rename(source,target)
+    except OSError as error:
+        keep(notes)
+        raise ValueError(f'「{old}」没有改名：这个目录里可能有文件正在被 Photoshop 或其他程序使用，请关闭后再试') from error
+    finally:_renames.pop(str(root),None)
+
 def resolve(root,parts,*,reading=False):
     if not parts or parts[0] not in ((*ALLOWED,'03_参考素材') if reading else ALLOWED) or not all(map(safe_part,parts)):
         raise ValueError('档案路径超出允许范围')
+    if len(parts)>1 and parts[0]==ROLES and parts[1] in renames(root):
+        parts=[parts[0],renames(root)[parts[1]],*parts[2:]]      # stored under the directory's earlier name
     item=root
     for part in parts:
         item=item/part

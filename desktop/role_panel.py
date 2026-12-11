@@ -103,7 +103,7 @@ class RolePanel(tk.Frame):
             self.thumb.pack(side='left',padx=(0,8))
             title=tk.Frame(head,bg=theme.p.panel);title.pack(side='left',fill='x',expand=True)
             self.label(title,desk.role_title(a),12,True).pack(anchor='w')
-            self.label(title,a.project+(' · 商业合同项目' if commercial else ''),muted=True).pack(anchor='w',pady=(5,0))
+            self.label(title,a.project,muted=True).pack(anchor='w',pady=(5,0))
             stage='已确认定稿' if cover.confirmed else '未确认定稿'
             self.label(title,stage,muted=True).pack(anchor='w')
             self.line()

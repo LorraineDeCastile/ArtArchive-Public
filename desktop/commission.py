@@ -38,8 +38,17 @@ def profile_key(cloud, link):
     return 'commission-' + cloud.session['owner'] + '-' + folder
 
 
-def preview(cloud, link):
+def remembered(cloud, link):
+    """What this computer remembers of the source, with the role's project directory as it is named now."""
     profile = cloud.store.get(profile_key(cloud, link), {}) or {}
+    role, root = profile.get('role'), drive.locate()
+    if root and isinstance(role, (list, tuple)) and len(role) == 3:
+        profile['role'] = [drive.renames(root).get(role[0], role[0]), *role[1:]]
+    return profile
+
+
+def preview(cloud, link):
+    profile = remembered(cloud, link)
     rows = list(catalog.files(*catalog.folder_link(link), extensions=EXTENSIONS))
     for r in rows:
         memory = profile.get('files', {}).get(r['id'], {})
@@ -113,7 +122,7 @@ def archive(cloud, link, project, number, name, rows, stage=None):
     root = mounted()
     role = directory(root, project, number, name)
     key = profile_key(cloud, link)
-    profile = cloud.store.get(key, {}) or {}
+    profile = remembered(cloud, link)
     identity = [project, number, name]
     if profile.get('role', identity) != identity:
         raise ValueError('此来源已绑定其他角色')

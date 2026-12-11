@@ -175,8 +175,44 @@ class LibraryDesk(ArtistDesk):
             self.failed.clear()
             self.render()
             self.app.status.set(f'挂载目录已索引 {len(self.disk)} 个文件 · 跳过 {len(issues)} 个读取错误 · 云端状态见右栏')
-            if self.app.online and not self.app.paused:self.start_checks()
+            if self.app.online and not self.app.paused and not self.offer_rename():self.start_checks()
         self.frame.after(80,ready)
+
+    def offer_rename(self):
+        """Once per start, before the files are checked against the index: the project directory rename the
+        owner asked for (she confirms it at a moment of her choosing), or the rest of one that could not be
+        finished. True when something was started."""
+        app=self.app;root=self.root_path
+        if app.is_preview or not root or not app.cloud.session or app.busy:return False
+        from desktop import series_rename
+        try:
+            rest=[] if getattr(app,'rename_followed',False) else series_rename.unfinished(root,app.snapshot)
+            offer=None if rest or getattr(app,'rename_asked',False) else series_rename.proposal(root)
+        except (OSError,ValueError):return False
+        if rest:
+            app.rename_followed=True
+            def follow():
+                for old,new in rest:series_rename.database(app.cloud,root,old,new)
+                return app.cloud.snapshot()
+            app.run('正在把索引指向新的目录名…',follow,app.received)
+            return True
+        if not offer:return False
+        app.rename_asked=True;old,new=offer
+        if not messagebox.askyesno('项目目录改名',f'把项目目录「{old}」改名为「{new}」？\n\n这是你 2026-12-11 的要求。只改这一个目录的名称：里面每个角色的文件夹、'
+                                   f'文件名称和格式都不变。数据库索引、会话关联和风格库的引用会一并指向新名称。\n\n请先关闭 Photoshop 中正在打开的这个目录下的文件；'
+                                   f'其他电脑上的 ArtArchive 最好先关闭。\n\n选「否」则这次不改，下次打开软件时再问。',parent=self.frame):return False
+        def work():
+            report=series_rename.run(root,app.cloud,old,new)
+            return report,app.cloud.snapshot()
+        def done(result):
+            report,snap=result
+            app.received(snap)
+            index=(f'数据库索引已指向新名称（{report["moved"]} 个文件'+(f'，另有 {report["left"]} 个对不上、保持原样' if report['left'] else '')+'）。'
+                   if report['database'] is True else '数据库索引这次没有改完，下次打开软件时自动继续。')
+            messagebox.showinfo('项目目录改名',f'「{old}」已改名为「{new}」。\n目录里的文件夹和文件没有任何改动。\n{index}\n其他电脑更新到这个版本后自动跟上，不需要操作。',parent=app.root)
+            app.go(app.page)
+        app.run(f'正在把「{old}」改名为「{new}」…',work,done)
+        return True
 
     def start_checks(self):
         if self.check_job or not self.app.snapshot.get('owner') or self.stop_checks.is_set():return
@@ -257,10 +293,11 @@ class LibraryDesk(ArtistDesk):
                 node(ident,('会话待确认',),'待确认创作记录',sum(r.verdict=='待确认' for r in self.records))
         groups={'商业约稿':[],'其他项目':[]}
         for p in sorted(roles):
-            if '水浒' in p or '三国' in p:continue
-            groups['商业约稿' if any(x in p for x in ('商业','约稿','委托')) else '其他项目'].append(p)
+            if '水浒' in p or '三国' in p or p in groups:continue      # a project named as the group needs no level above it
+            groups['商业约稿' if drive.commissioned(p) else '其他项目'].append(p)
         parents={}
         for group,members in groups.items():
+            if group in roles:continue                # the project of that name stands for it; no second row
             ident=node('',('集合',group),group,sum(n for (p,_),n in counts.items() if p in members))
             parents.update({p:ident for p in members})
         self.groups=groups
@@ -655,13 +692,10 @@ class LibraryDesk(ArtistDesk):
         self.app.contributions.request()
 
     def commercial(self,a):
-        """Whether the role is a commercial contract project: it keeps the folders she made for the contract and
-        gets no three-stage record. Judged from what is already indexed, so nothing is read from the Drive here."""
+        """Whether the role is commissioned work: its project directory says so. It keeps the folders she made
+        for the contract and gets no three-stage record."""
         from desktop import stages
-        files=self.files.catalog;folder=files.role_path(a.project,a.role)
-        licensed=folder and any(stages.present(c.name for c in files.children.get(e.rel,())) for e in files.children.get(folder,())
-                                if e.folder and stages.LICENCE in e.name)
-        return stages.commercial(a.project,licensed,a.role)
+        return stages.commercial(a.project)
 
     def record_folder(self,a):
         """The creation-record folder the role already has, or None."""

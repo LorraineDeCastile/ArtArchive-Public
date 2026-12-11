@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+from desktop import drive
 from urllib.parse import urlsplit
 from PIL import Image
 
@@ -79,7 +80,7 @@ class Catalog:
             old=self.roles.get(key,(project,name,()))
             self.roles[key]=(project,name,old[2]+terms)
             self.roster.append(key)
-        three=[p for p in projects.values() if '三国' in p]
+        three=[p for p in projects.values() if '三国' in p] or [p for p in projects.values() if drive.commissioned(p)]
         project=three[0] if len(three)==1 else '三国人物系列'
         for name,alias in (('刘备','刘玄德'),('关羽','关云长'),('张飞','张翼德'),('赵云','赵子龙'),
                            ('诸葛亮','诸葛孔明'),('曹操','曹孟德'),('周瑜','周公瑾'),('孙权','孙仲谋'),

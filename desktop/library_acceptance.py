@@ -458,46 +458,208 @@ class ThreeStageRecord(unittest.TestCase):
         rows,_=library.scan(self.root)
         self.assertEqual([r['rel'] for r in rows],['04_角色创作档案/水浒传108将/014 武松/014 武松.png'])
 
-    def test_a_commercial_contract_project_keeps_her_own_folders_and_gets_no_three_stage_record(self):
-        """Private creations get the three pictures. A contract project (her 蔡文姬) is shown as she laid it out:
-        nothing in it is named, moved, added or changed."""
+    def test_commissioned_work_is_told_by_its_project_directory_and_keeps_her_folders(self):
+        """A role in a project directory for commissions (商业约稿) is shown as she laid it out: no three-stage
+        record, nothing named, moved, added or changed. No role is named in code."""
         from desktop import file_catalog as fc
         from desktop.library_desk import LibraryDesk
         stages=self.stages
-        self.assertEqual([stages.commercial(*case) for case in (('水浒传108将',False),('三国志',True),('商业约稿',False),('2026委托',False),
-                                                                ('三国志',False,'001蔡文姬'),('三国志',False,'002貂蝉'))],
-                         [False,True,True,True,True,False])
-        contract='三国志/001蔡文姬';base=self.root/'04_角色创作档案'/contract
+        self.assertEqual([stages.commercial(name) for name in ('水浒传108将','三国志','商业约稿','商業約稿','2026委托','其他项目')],
+                         [False,False,True,True,True,False])
+        contract='商业约稿/001蔡文姬';base=self.root/'04_角色创作档案'/contract
         for folder in ('1.psd','2.创作记录/01_线稿确认','2.创作记录/02_色稿确认','3.交付物件','4.商业授权档案'):(base/folder).mkdir(parents=True)
         self.picture(base/'2.创作记录'/'01_线稿确认'/'蔡文姬_线稿_v3.png','gray')
         self.picture(base/'001蔡文姬（定稿）.png','purple')
-        (base/'4.商业授权档案'/'授权合同.pdf').write_bytes(b'%PDF-1.4 contract')
-        # A private role has the same folders by the archive's convention; an empty licence folder is only a template.
-        (self.home/'4.商业授权档案').mkdir();(self.home/'4.商业授权档案'/'desktop.ini').write_text('[.ShellClassInfo]')
-        self.assertEqual((stages.contract(self.root,contract),stages.contract(self.root,self.role)),(True,False))
-        # What she said about a role counts by itself: her real 蔡文姬 has no file in its licence folder.
-        (self.root/'04_角色创作档案'/'三国志群英'/'蔡文姬').mkdir(parents=True);(self.root/'04_角色创作档案'/'三国志群英'/'002貂蝉').mkdir()
-        self.assertEqual([stages.contract(self.root,'三国志群英/'+name) for name in ('蔡文姬','002貂蝉')],[True,False])
-        with self.assertRaisesRegex(ValueError,'商业合同项目'):stages.place(self.root,'三国志群英/蔡文姬','3',self.final)
-        self.assertEqual(list((self.root/'04_角色创作档案'/'三国志群英'/'蔡文姬').iterdir()),[])
+        (self.root/'04_角色创作档案'/'三国志'/'蔡文姬').mkdir(parents=True)          # the same name in a private series is a private creation
+        self.assertEqual([stages.contract(self.root,role) for role in (contract,'三国志/蔡文姬',self.role)],[True,False,False])
         state=lambda:sorted((p.relative_to(base).as_posix(),p.is_dir() or (p.read_bytes(),p.stat().st_mtime_ns)) for p in base.rglob('*'))
         before=state()
         for act in (lambda:stages.place(self.root,contract,'1',self.picture(self.out/'gpt.png','red')),
                     lambda:stages.place(self.root,contract,'3',base/'001蔡文姬（定稿）.png'),
                     lambda:stages.clear(self.root,contract,'2')):
-            with self.assertRaisesRegex(ValueError,'商业合同项目'):act()
+            with self.assertRaisesRegex(ValueError,'商业约稿项目'):act()
         self.assertEqual(state(),before)
-        # The window decides from what is already indexed, without reading the Drive again.
         catalog,_=fc.scan(self.root,fc.Catalog())
-        desk=SimpleNamespace(files=SimpleNamespace(catalog=catalog))
         role=lambda project,name:SimpleNamespace(project=project,role=name)
-        self.assertEqual((LibraryDesk.commercial(desk,role('三国志','蔡文姬')),LibraryDesk.commercial(desk,role('水浒传108将','武松'))),(True,False))
-        self.assertEqual(LibraryDesk.record_folder(desk,role('三国志','蔡文姬')),'04_角色创作档案/三国志/001蔡文姬/2.创作记录')
-        shown=[];desk=SimpleNamespace(files=desk.files,frame=None,commercial=lambda a:LibraryDesk.commercial(desk,a),
-                                      record_folder=lambda a:LibraryDesk.record_folder(desk,a),folder_view=shown.append)
-        LibraryDesk.open_stages(desk,role('三国志','蔡文姬'))
-        self.assertEqual(shown,['04_角色创作档案/三国志/001蔡文姬/2.创作记录'],'her own folder is opened as it is')
+        shown=[];desk=SimpleNamespace(files=SimpleNamespace(catalog=catalog),frame=None,folder_view=shown.append)
+        for name in ('commercial','record_folder','open_stages'):
+            setattr(desk,name,lambda *args,fn=getattr(LibraryDesk,name):fn(desk,*args))
+        self.assertEqual([desk.commercial(role(*r)) for r in (('商业约稿','蔡文姬'),('三国志','蔡文姬'),('水浒传108将','武松'))],[True,False,False])
+        desk.open_stages(role('商业约稿','蔡文姬'))
+        self.assertEqual(shown,['04_角色创作档案/商业约稿/001蔡文姬/2.创作记录'],'her own folder is opened as it is')
         self.assertEqual(state(),before)
+
+
+class FakeIndex:
+    """The owner's rows as the database's REST interface answers for them: equality, one prefix pattern, paging."""
+    def __init__(self,projects,assets):
+        self.session=dict(owner='o');self.rows=dict(projects=projects,assets=assets);self.fail=False
+        self.http=SimpleNamespace(request=self.request)
+    def headers(self):return {}
+    def request(self,method,url,params=None,headers=None,json=None):
+        if self.fail:return SimpleNamespace(is_success=False,status_code=503,json=lambda:[])
+        rows=self.rows[url.rsplit('aa_',1)[1]];params=dict(params or {})
+        for key,value in params.items():
+            if key in ('select','limit','order','owner'):continue
+            op,_,text=value.partition('.')
+            test={'eq':lambda v:str(v)==text,'gt':lambda v:str(v)>text,
+                  'like':lambda v:bool(__import__('re').fullmatch(''.join('.' if c=='_' else '.*' if c=='*' else __import__('re').escape(c) for c in text),str(v)))}[op]
+            rows=[r for r in rows if test(r.get(key))]
+        if method=='PATCH':
+            if 'pc_file_id' in json and any(r['pc_file_id']==json['pc_file_id'] for r in self.rows['assets'] if r not in rows):
+                return SimpleNamespace(is_success=False,status_code=409,json=lambda:[])
+            for r in rows:r.update(json)
+        rows=sorted(rows,key=lambda r:r['id'])[:int(params.get('limit',1000))]
+        return SimpleNamespace(is_success=True,status_code=200,json=lambda:[dict(r) for r in rows])
+
+
+class ProjectDirectoryRenamed(unittest.TestCase):
+    """「三国志」becomes「商业约稿」: only the directory's name changes, and the index, the session links, the role
+    records and the shared style library go on working."""
+    SID='11111111-1111-4111-8111-111111111111';AUTO='22222222-2222-4222-8222-222222222222'
+    def setUp(self):
+        from desktop import contributions,series_rename,stages
+        from desktop.style import model
+        self.c,self.rename,self.stages,self.model=contributions,series_rename,stages,model
+        self.tmp=TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)/'drive';roles=self.root/'04_角色创作档案'
+        self.old,self.new='三国志/001蔡文姬','商业约稿/001蔡文姬'
+        (roles/'水浒传108将'/'014 武松'/'2.创作记录').mkdir(parents=True)
+        Image.new('RGB',(30,40),'gold').save(roles/'水浒传108将'/'014 武松'/'014 武松.png')
+        base=self.base=roles/self.old
+        for folder in ('1.psd','2.创作记录/01_线稿确认','3.交付物件','4.商业授权档案'):(base/folder).mkdir(parents=True)
+        Image.new('RGB',(30,40),'purple').save(base/'001蔡文姬（定稿）.png')
+        Image.new('RGB',(30,40),'gray').save(base/'2.创作记录'/'01_线稿确认'/'蔡文姬_线稿_v3.png')
+        (base/'1.psd'/'001蔡文姬.psd').write_bytes(b'8BPS'+bytes(900))
+        (base/'4.商业授权档案'/'授权合同.pdf').write_bytes(b'%PDF-1.4 contract')
+        # What the program has kept about the role so far.
+        contributions.link(self.root,'owner',self.SID,self.old,title='蔡文姬袖口')
+        contributions.link(self.root,'owner',self.AUTO,self.old,auto=True)
+        contributions.dismiss(self.root,'owner',self.AUTO,self.old)
+        self.media='/'.join([*contributions.archive_base(self.root,self.old,'owner'),'media','aa.png'])
+        doc=dict(schema=contributions.SCHEMA,role=self.old,device='home',checked_at='2026-12-01T00:00:00Z',records=[],sources=[],
+                 images=dict(aa=dict(path=self.media,sha256='aa')),current={},input_signature='x')
+        contributions.immutable(self.root,[*contributions.archive_base(self.root,self.old,'owner'),'versions','v1.json'],contributions.packed(doc))
+        contributions.immutable(self.root,self.media.split('/'),b'picture')
+        self.home=model.home(self.root,'三国志')
+        model.set_exemplars(self.root,self.home,['04_角色创作档案/'+self.old+'/001蔡文姬（定稿）.png','04_角色创作档案/水浒传108将/014 武松/014 武松.png'])
+        head='/ArtArchiveData/ArtArchive/04_角色创作档案/'
+        ref=lambda rel:'drive:'+sha256(('04_角色创作档案/'+rel).encode()).hexdigest()
+        size=lambda rel:(roles/rel).stat().st_size
+        self.cloud=FakeIndex([dict(id='p1',owner='o',name='水浒传108将'),dict(id='p2',owner='o',name='三国志')],[
+            dict(id='a1',owner='o',cloud_path=head+self.old+'/001蔡文姬（定稿）.png',pc_file_id=ref(self.old+'/001蔡文姬（定稿）.png'),bytes=size(self.old+'/001蔡文姬（定稿）.png')),
+            dict(id='a2',owner='o',cloud_path=head+self.old+'/1.psd/001蔡文姬.psd',pc_file_id='gdrive:77',bytes=904),
+            dict(id='a3',owner='o',cloud_path=head+self.old+'/3.交付物件/已不在.png',pc_file_id=ref(self.old+'/3.交付物件/已不在.png'),bytes=5),
+            dict(id='a4',owner='o',cloud_path=head+'水浒传108将/014 武松/014 武松.png',pc_file_id=ref('水浒传108将/014 武松/014 武松.png'),bytes=1),
+            dict(id='a5',owner='o',cloud_path='/ArtArchiveData/ArtArchive/04x角色创作档案/三国志/x.png',pc_file_id='other',bytes=1)])
+        self.snapshot=lambda:dict(projects=[dict(p) for p in self.cloud.rows['projects']],assets=[dict(a) for a in self.cloud.rows['assets']])
+
+    def offered(self,answer,snapshot=None,**app):
+        """Open the library as the window does and say what was asked and started."""
+        import desktop.library_desk as module
+        from unittest.mock import patch
+        started=[];asked=[]
+        def run(status,work,done):started.append(status);done(work())
+        self.app=SimpleNamespace(**{**dict(is_preview=False,cloud=SimpleNamespace(session=self.cloud.session,headers=self.cloud.headers,http=self.cloud.http,
+                                 snapshot=self.snapshot),busy=False,snapshot=snapshot or self.snapshot(),run=run,received=lambda snap:setattr(self.app,'snapshot',snap),
+                                 go=lambda page:started.append('reopened'),page='p',root=None),**app})
+        desk=SimpleNamespace(app=self.app,root_path=self.root,frame=None)
+        with patch.object(module.messagebox,'askyesno',side_effect=lambda *a,**k:asked.append(a[1]) or answer),patch.object(module.messagebox,'showinfo',side_effect=lambda *a,**k:asked.append(a[1])):
+            began=module.LibraryDesk.offer_rename(desk)
+            again=module.LibraryDesk.offer_rename(desk)
+        return started,asked,began,again
+
+    def test_she_is_asked_once_and_the_rename_runs_when_she_agrees(self):
+        started,asked,began,again=self.offered(False)
+        self.assertEqual((started,began,again,len(asked)),([],False,False,1),'not now: nothing happens and she is not asked twice in one start')
+        self.assertIn('把项目目录「三国志」改名为「商业约稿」',asked[0]);self.assertIn('文件名称和格式都不变',asked[0])
+        self.assertTrue((self.root/'04_角色创作档案'/'三国志').is_dir())
+        self.assertEqual(self.offered(True,is_preview=True)[2],False,'the synthetic preview is never offered it')
+        started,asked,began,again=self.offered(True)
+        self.assertEqual((started,began,again),(['正在把「三国志」改名为「商业约稿」…','reopened'],True,False))
+        self.assertIn('「三国志」已改名为「商业约稿」',asked[1]);self.assertIn('2 个文件',asked[1])
+        self.assertTrue((self.root/'04_角色创作档案'/self.new).is_dir())
+        # Another computer, or a later start, whose index copy still has the old name: it is finished without asking.
+        stale=dict(projects=[dict(id='p2',name='三国志')],assets=[])
+        started,asked,began,again=self.offered(True,stale)
+        self.assertEqual((started,asked,began,again),(['正在把索引指向新的目录名…'],[],True,False))
+
+    def inside(self,base):
+        return sorted((p.relative_to(base).as_posix(),p.is_dir() or (p.read_bytes(),p.stat().st_mtime_ns)) for p in base.rglob('*'))
+
+    def test_only_the_name_changes_and_everything_kept_about_the_roles_follows(self):
+        c,rename,model,root=self.c,self.rename,self.model,self.root
+        before=self.inside(self.base)
+        self.assertEqual(rename.proposal(root),('三国志','商业约稿'))
+        self.assertFalse(self.stages.contract(root,self.old))
+        report=rename.run(root,self.cloud,'三国志','商业约稿')
+        self.assertEqual(report,dict(old='三国志',new='商业约稿',exemplars=1,moved=2,left=1,database=True))
+        # The directory: one name changed, every folder, file name and byte inside as it was.
+        self.assertEqual(sorted(p.name for p in (root/'04_角色创作档案').iterdir() if p.is_dir()),['商业约稿','水浒传108将'])
+        self.assertEqual(self.inside(root/'04_角色创作档案'/self.new),before)
+        self.assertEqual((rename.proposal(root),drive.renames(root)),(None,{'三国志':'商业约稿'}))
+        # Session links and what she took back: read under the new name; the link files themselves are as written.
+        links,taken=c.index(root,'owner')
+        self.assertEqual([(d['session'],d['role']) for d in links],[(self.SID,self.new)])
+        self.assertEqual(taken,{self.new:{self.AUTO}})
+        # The role's record and the picture it points to.
+        docs=c.versions(root,self.new,'owner')
+        self.assertEqual([d['device'] for d in docs],['home'])
+        self.assertEqual(drive.resolve(root,docs[0]['images']['aa']['path'].split('/'),reading=True).read_bytes(),b'picture')
+        from desktop.style import collect
+        self.assertEqual(collect.latest_any(root,self.new)['device'],'home')
+        # The style library: still the shared one, and its chosen works are listed where they are now.
+        self.assertEqual((model.family(root,'商业约稿'),model.home(root,'商业约稿')),(['水浒传108将','商业约稿'],self.home))
+        paths=[item['path'] for item in model.exemplars(root,self.home)]
+        self.assertEqual(paths,['04_角色创作档案/'+self.new+'/001蔡文姬（定稿）.png','04_角色创作档案/水浒传108将/014 武松/014 武松.png'])
+        self.assertTrue(all((root/p).is_file() for p in paths))
+        # The database index: the project and each file that is there; what cannot be matched is left as it was.
+        head='/ArtArchiveData/ArtArchive/04_角色创作档案/';rows={a['id']:a for a in self.cloud.rows['assets']}
+        self.assertEqual([p['name'] for p in self.cloud.rows['projects']],['水浒传108将','商业约稿'])
+        self.assertEqual(rows['a1']['cloud_path'],head+self.new+'/001蔡文姬（定稿）.png')
+        self.assertEqual(rows['a1']['pc_file_id'],'drive:'+sha256(('04_角色创作档案/'+self.new+'/001蔡文姬（定稿）.png').encode()).hexdigest())
+        self.assertEqual((rows['a2']['cloud_path'],rows['a2']['pc_file_id']),(head+self.new+'/1.psd/001蔡文姬.psd','gdrive:77'))
+        self.assertIn('/三国志/',rows['a3']['cloud_path']);self.assertIn('/水浒传108将/',rows['a4']['cloud_path']);self.assertIn('04x',rows['a5']['cloud_path'])
+        # Sessions about her are filed to the role where it is now, and the commission is told by its directory.
+        from desktop import contribution_auto,history
+        catalog=history.Catalog(dict(projects=self.cloud.rows['projects'],characters=[dict(id='c',project_id='p2',name='蔡文姬',code='001',aliases=[])]))
+        self.assertEqual(contribution_auto.targets(root,catalog)[('商业约稿','蔡文姬')],self.new)
+        self.assertIn(('商业约稿','貂蝉',('貂蟬',)),catalog.roles.values(),'the built-in names stay with the directory that holds them')
+        self.assertTrue(self.stages.contract(root,self.new))
+        # Done once: nothing is left to do, and doing the index again changes nothing.
+        self.assertEqual(rename.unfinished(root,dict(projects=self.cloud.rows['projects'],assets=[rows['a1'],rows['a2'],rows['a4']])),[])
+        self.assertEqual(rename.database(self.cloud,root,'三国志','商业约稿'),(0,1))
+        # A new private series under the old name later is itself, not the commission.
+        (root/'04_角色创作档案'/'三国志'/'002貂蝉').mkdir(parents=True)
+        self.assertEqual((drive.renames(root,fresh=True),drive.current(root,'三国志/002貂蝉')),({},'三国志/002貂蝉'))
+
+    def test_a_rename_that_cannot_be_done_changes_nothing_and_an_unfinished_index_is_taken_up_again(self):
+        rename,root=self.rename,self.root
+        before=self.inside(root/'04_角色创作档案')
+        (root/'04_角色创作档案'/'约稿').mkdir()
+        self.assertIsNone(rename.proposal(root),'a directory for commissions is there already: nothing is proposed')
+        with self.assertRaisesRegex(ValueError,'已经有'):drive.rename_series(root,'三国志','约稿')
+        with self.assertRaisesRegex(ValueError,'找不到'):drive.rename_series(root,'封神榜','商业约稿')
+        for bad in ('a/b','..','三国志'):
+            with self.assertRaises(ValueError):drive.rename_series(root,'三国志',bad)
+        (root/'04_角色创作档案'/'约稿').rmdir()
+        self.assertEqual((self.inside(root/'04_角色创作档案'),drive.renames(root,fresh=True)),(before,{}))
+        # No network while the directory is renamed: the links follow at once, the index the next time.
+        old=self.snapshot();self.cloud.fail=True
+        report=rename.run(root,self.cloud,'三国志','商业约稿')
+        self.assertIn('下次打开时会自动继续',report['database'])
+        self.assertEqual([d['role'] for d in self.c.links(root,'owner')],[self.new])
+        self.assertEqual(rename.unfinished(root,old),[('三国志','商业约稿')])
+        self.cloud.fail=False
+        self.assertEqual(rename.database(self.cloud,root,'三国志','商业约稿'),(2,1))
+        self.assertEqual([p['name'] for p in self.cloud.rows['projects']],['水浒传108将','商业约稿'])
+        # A computer that remembers a commission source under the old name files it where the role is now.
+        self.assertEqual(self.offered(True)[:3],([],[],False),'nothing is left to ask or to follow')
+        from desktop import commission
+        from unittest.mock import patch
+        store=SimpleNamespace(get=lambda key,default=None:dict(role=['三国志','001','蔡文姬'],files={}))
+        with patch.object(commission.drive,'locate',return_value=root),patch.object(commission,'profile_key',return_value='k'):
+            self.assertEqual(commission.remembered(SimpleNamespace(store=store),'link')['role'],['商业约稿','001','蔡文姬'])
 
 
 @unittest.skipUnless(__import__('os').name=='nt','dropping files from Explorer is a Windows matter')

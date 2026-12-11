@@ -254,15 +254,14 @@ def build(root):
     from desktop import contributions, drive
     for folder in FOLDERS:
         (root / folder).mkdir(parents=True, exist_ok=True)
-    (root / drive.ROLES / '三国志' / '001蔡文姬' / '1.psd').mkdir(parents=True, exist_ok=True)
-    picture(root / drive.ROLES / '三国志' / '001蔡文姬' / '001蔡文姬（定稿）.png', '蔡文姬', (96, 70, 110), '定稿')
+    (root / drive.ROLES / '商业约稿' / '001蔡文姬' / '1.psd').mkdir(parents=True, exist_ok=True)
+    picture(root / drive.ROLES / '商业约稿' / '001蔡文姬' / '001蔡文姬（定稿）.png', '蔡文姬', (96, 70, 110), '定稿')
     # A commercial contract project keeps the folders its contract asks for; the program only shows them.
-    contract = root / drive.ROLES / '三国志' / '001蔡文姬'
+    contract = root / drive.ROLES / '商业约稿' / '001蔡文姬'
     for sub in ('2.创作记录/01_草图确认', '2.创作记录/02_色稿确认', '3.交付物件', '4.商业授权档案'):
         (contract / sub).mkdir(parents=True, exist_ok=True)
     picture(contract / '2.创作记录' / '01_草图确认' / '蔡文姬_草图_v2.png', '蔡文姬', (120, 110, 126), '草图')
     picture(contract / '2.创作记录' / '02_色稿确认' / '蔡文姬_色稿_v1.png', '蔡文姬', (110, 84, 118), '色稿')
-    (contract / '4.商业授权档案' / '授权合同（合成样例）.txt').write_text('合成样例，不是真实合同。\n', encoding='utf-8')
     for folder, tint, comments in ROLES:
         role = f'{SERIES}/{folder}'
         name = folder[3:]
@@ -326,7 +325,7 @@ def store(store_class):
     store = store_class(home / 'profile', cache=home / 'cache')
     store.set('session', {'owner': OWNER, 'email': EMAIL}, credential=True)
     if store.get('snapshot', {}).get('owner') != OWNER:
-        store.set('snapshot', {'owner': OWNER, 'projects': [{'id': 'p1', 'name': SERIES}, {'id': 'p2', 'name': '三国志'}]})
+        store.set('snapshot', {'owner': OWNER, 'projects': [{'id': 'p1', 'name': SERIES}, {'id': 'p2', 'name': '商业约稿'}]})
     return store
 
 
