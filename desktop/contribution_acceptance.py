@@ -3,6 +3,7 @@ import base64
 from datetime import datetime,timedelta,timezone
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -592,11 +593,34 @@ class WholeConversation(Sessions,unittest.TestCase):
         self.assertEqual(found['expected'],{'武松':'filed','孙二娘':'not found'})
         self.assertEqual(found['ai_art_replies'],dict(knowledge=1,confirmed=1,rejected=1,unverified=1))
         self.assertEqual(found['creation_record']['kept_by_kind'],{'本人设计判断':1,'本人采用决策':1,'本人设计指导':3})
-        self.assertTrue(found['same_result_when_read_again'])
+        self.assertEqual((found['stage'],sorted(found['seconds']),found['lines'],found['lines_too_long_to_read']),
+                         ('done',['creation_record','find','import_twice','measure','read'],13,0))
         twice=found['import_twice']
         self.assertEqual((twice['files_after_first'],twice['files_after_second'],twice['same_report'],twice['links']),(2,2,True,1))
         text=json.dumps(found,ensure_ascii=False)
         for word in ('分析图片','披风','眉弓','金色粒子',SID):self.assertNotIn(word,text)      # counts only
+        # Out of time: what was found until then is still told, with the stage it stopped in.
+        saved=[]
+        with mock.patch.object(Path,'home',return_value=home):
+            late=release_check.rehearsal(self.root,SID,[],scratch,lambda out:saved.append(dict(out)),deadline=0)
+        self.assertEqual((late['ran_out_of_time_in'],late['stage'],late['lines'],'roles_filed' in late),('read','stopped',13,False))
+        self.assertEqual([item['stage'] for item in saved],['measure','read','stopped'])
+        self.assertEqual(release_check.frames('  File "C:\\Users\\x\\repo\\desktop\\contribution_auto.py", line 12 in read\n'
+                                              '  File "/home/y/desktop/history.py", line 7, in parts\n'),
+                         ['contribution_auto.py:12 read','history.py:7 parts'])
+
+    @unittest.skipUnless(os.name=='nt','the rehearsal runs as a process of its own, which needs Windows modules')
+    def test_the_rehearsal_runs_in_a_process_of_its_own_and_reports(self):
+        from argparse import Namespace
+        from unittest import mock
+        from maintenance import release_check
+        home=Path(self.tmp.name)/'home';(home/'.codex/sessions').mkdir(parents=True)
+        path=Path(self.row['paths'][0]);(home/'.codex/sessions'/path.name).write_bytes(path.read_bytes())
+        scratch=Path(self.tmp.name)/'scratch';scratch.mkdir()
+        with mock.patch.dict(os.environ,USERPROFILE=str(home)):
+            found=release_check.rehearse(self.root,Namespace(session=SID,expect=['武松']),scratch)
+        self.assertEqual((found.get('stage'),found.get('roles_filed'),found.get('expected'),found.get('error')),('done',1,{'武松':'filed'},None))
+        self.assertEqual(found['import_twice']['files_after_first'],found['import_twice']['files_after_second'])
 
 class AskedElsewhere(Sessions,unittest.TestCase):
     """She types the ID or title wherever she is; the computer holding the original imports it in the background."""
