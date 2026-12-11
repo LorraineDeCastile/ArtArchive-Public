@@ -57,6 +57,16 @@ def main(out):
     from PIL import Image, ImageEnhance, ImageFilter
     from desktop import drive, library, stages
     works = app.desk
+    from desktop.library_desk import SORTS
+    for key, path in list(works.tree_paths.items()):
+        if path[0] == '项目':
+            works.tree.item(key, open=True)
+    works.sort.set(SORTS[1])
+    works.filter_changed()
+    pump(1.5)
+    shot('21-侧栏按角色档案统计-编号从大到小', '侧栏数字是角色档案数量，只列出实际建立的角色；作品按角色编号从大到小排列（合成样例）')
+    works.sort.set(SORTS[0])
+    works.filter_changed()
     covers = [a for a in library.role_covers(works.assets) if a.role and a.path and a.ext == '.png']
     asset = next(a for a in covers if not works.commercial(a))
     folder = works.files.catalog.role_path(asset.project, asset.role)

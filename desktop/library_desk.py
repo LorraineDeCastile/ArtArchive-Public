@@ -24,7 +24,8 @@ from desktop.role_panel import RolePanel
 from desktop.sidebar import SidebarTree
 
 from desktop import theme
-MODES=('作品','迭代','时间线','对比','全部文件')
+MODES=('作品','全部文件')
+SORTS=('编号从小到大','编号从大到小')
 POOL=ThreadPoolExecutor(max_workers=3,thread_name_prefix='StudioIndex')
 RECENT='最近创作（30 天）'
 
@@ -55,9 +56,9 @@ class LibraryDesk(ArtistDesk):
     def __init__(self,app):
         self.app=app;self.frame=tk.Frame(app.body,bg=theme.p.bg);self.frame.pack(fill='both',expand=True)
         self.catalog=history.Catalog(app.snapshot);self.query=tk.StringVar()
-        self.mode=tk.StringVar(value='作品');self.layout=tk.StringVar(value='等高排列')
-        self.sort=tk.StringVar(value='角色编号');self.kind=tk.StringVar(value='所有阶段');self.scale=tk.DoubleVar(value=150)
-        self.scope=('全部作品',);self.current=None;self.pair=[];self.choice={};self.assets=[];self.logs=[]
+        self.mode=tk.StringVar(value='作品')
+        self.sort=tk.StringVar(value=SORTS[0]);self.scale=tk.DoubleVar(value=150)
+        self.scope=('全部作品',);self.current=None;self.choice={};self.assets=[];self.logs=[]
         self.cache=OrderedDict();self.jobs={};self.failed={};self.shown=[];self.cells=[];self.paint_job=None
         self.stand_ins={};self.by_role={}
         self.visible=[];self.display_photos={}
@@ -109,13 +110,11 @@ class LibraryDesk(ArtistDesk):
         self.query.trace_add('write',lambda *_:self.filter_changed())
         bar2=tk.Frame(self.frame,bg=theme.p.bg,padx=6,pady=4);bar2.pack(fill='x')
         self.modebuttons={}
-        for m,icon in zip(MODES,('▦','▤','◷','◫','▱')):
+        for m,icon in zip(MODES,('▦','▱')):
             b=ttk.Button(bar2,text=icon+'  '+m,style='Mode.TButton',command=lambda v=m:self.switch_mode(v));b.pack(side='left',padx=1);self.modebuttons[m]=b
         self.art_controls=tk.Frame(bar2,bg=theme.p.bg);self.art_controls.pack(side='left',fill='x',expand=True)
-        for var,opts,width in [(self.layout,('等高排列','等宽瀑布流'),10),(self.kind,('所有阶段',*library.STATES),10),
-                              (self.sort,('角色编号','时间 ↓','时间 ↑','文件名','文件大小'),9)]:
-            field=ttk.Combobox(self.art_controls,textvariable=var,values=opts,width=width,state='readonly',style='Studio.TCombobox')
-            field.pack(side='left',padx=(6,0));field.bind('<<ComboboxSelected>>',lambda _:self.filter_changed())
+        field=ttk.Combobox(self.art_controls,textvariable=self.sort,values=SORTS,width=12,state='readonly',style='Studio.TCombobox')
+        field.pack(side='left',padx=(6,0));field.bind('<<ComboboxSelected>>',lambda _:self.filter_changed())
         theme.ThumbnailScale(self.art_controls,self.scale,self.relayout).pack(side='right',padx=4)
         label(self.art_controls,'缩略图',theme.p.muted,9).pack(side='right')
         panes=tk.PanedWindow(self.frame,orient='horizontal',bg=theme.p.line,sashwidth=5,bd=0,showhandle=False)
@@ -141,7 +140,6 @@ class LibraryDesk(ArtistDesk):
         self.poster=tk.Canvas(right,height=160,bg=theme.p.preview,highlightthickness=0);self.poster.pack(fill='x')
         self.poster.bind('<Double-Button-1>',lambda _:self.open_current())
         self.edit_button=btn(right,'编辑分类和备注',self.edit_asset);self.edit_button.pack(side='bottom',fill='x')
-        self.compare_button=btn(right,'加入版本对比',self.add_pair);self.compare_button.pack(side='bottom',fill='x')
         info_scroll=ttk.Scrollbar(right,command=self.info.yview,style='Studio.Vertical.TScrollbar')
         info_scroll.pack(side='right',fill='y');self.info.configure(yscrollcommand=info_scroll.set)
         self.info.tag_configure('title',foreground=theme.p.text,font=('Microsoft YaHei UI',11,'bold'))
@@ -271,7 +269,6 @@ class LibraryDesk(ArtistDesk):
         self.stand_ins={};self.by_role=defaultdict(list)
         for a in self.assets:
             if a.role:self.by_role[a.project,a.role].append(a)
-        self.pair=[k for k in self.pair if k in self.bykey]
         if self.current not in self.bykey:self.current=None
         position=self.canvas.yview()[0] if self.cells else 0
         self.tree_update();self.filter_changed();self.canvas.yview_moveto(position);self.inspect()
@@ -281,11 +278,7 @@ class LibraryDesk(ArtistDesk):
         except (ValueError,OSError):return False
 
     def tree_update(self):
-        roles=defaultdict(set)
-        for p,n,_ in self.catalog.roles.values():roles[p].add(library.role_folder(n)[0])
-        counts=Counter((a.project,a.role) for a in self.assets)
-        for a in self.assets:
-            roles[a.project].update([a.role] if a.role else [])
+        roles=library.archive_roles(self.assets,self.role_folders())      # what exists, not the names the program knows
         opened={s for i,s in self.tree_paths.items() if self.tree.exists(i) and self.tree.item(i,'open')}
         existing=set(self.tree.get_children());self.tree_paths={}
         def node(parent,path,title,count):
@@ -312,22 +305,38 @@ class LibraryDesk(ArtistDesk):
         parents={}
         for group,members in groups.items():
             if group in roles:continue                # the project of that name stands for it; no second row
-            ident=node('',('集合',group),group,sum(n for (p,_),n in counts.items() if p in members))
+            ident=node('',('集合',group),group,sum(len(roles[p]) for p in members))
             parents.update({p:ident for p in members})
         self.groups=groups
         numbers=self.numbers=library.role_numbers(self.assets,self.catalog)
         for p in sorted(roles,key=lambda x:('水浒' not in x,'三国' not in x,x)):
-            parent=node(parents.get(p,''),('项目',p),p,sum(n for (pr,_),n in counts.items() if pr==p))
+            parent=node(parents.get(p,''),('项目',p),p,len(roles[p]))      # how many roles, whatever each holds
             for idx,n in enumerate(sorted(roles[p],key=lambda name:(numbers.get((p,name),float('inf')),name))):
                 number=numbers.get((p,n))
                 title=f'{number:03d}  {n}' if number is not None else n
-                entry=node(parent,('角色',p,n),title,counts[p,n])
+                entry=node(parent,('角色',p,n),title,None)
                 if self.tree.index(entry)!=idx:self.tree.move(entry,parent,idx)
         def prune(parent):
             for child in self.tree.get_children(parent):
                 if child not in self.tree_paths:self.tree.delete(child)
                 else:prune(child)
         prune('')
+
+    def role_folders(self):
+        """{(project directory, role)} of the folders under the role archives; a project directory that is still
+        empty is there with role ''."""
+        found=set()
+        for e in self.files.catalog.entries.values():
+            parts=e.rel.split('/')
+            if e.folder and parts[0]==drive.ROLES and len(parts) in (2,3):
+                found.add((parts[1],library.role_folder(parts[2])[0] if len(parts)==3 else ''))
+        return found
+
+    def roles_changed(self):
+        """A role folder appeared or went: the sidebar says so at once, and the pictures are read again."""
+        if not self.live():return
+        self.tree_update()
+        if self.app.online and not self.app.paused:self.start_index()
 
     def navigate(self,_):
         sel=self.tree.selection()
@@ -407,24 +416,19 @@ class LibraryDesk(ArtistDesk):
             self.files.frame.pack_forget();self.panes.pack(fill='both',expand=True)
             self.art_controls.pack(side='left',fill='x',expand=True)
         pool=self.assets+self.logs if mode=='时间线' else self.assets
-        if mode in ('迭代','对比'):
+        if mode=='迭代':
             # One tile per work: a PSD that has its PNG is reached from that PNG (关联文件) and from 全部文件.
             pool=[a for a in pool if a.ext in library.PREVIEW|library.SOURCE and a.kind!='商业授权档案' and '4.商业授权档案' not in a.path.split('/')
                   and (a.ext not in library.LAYERED or self.stand_in(a) is None)]
         q=self.query.get().strip().casefold()
-        rows=[a for a in pool if self.in_scope(a) and (self.kind.get()=='所有阶段' or a.kind==self.kind.get())
+        rows=[a for a in pool if self.in_scope(a)
               and (not q or q in ' '.join((a.name,a.role,a.code,a.project,a.kind,a.note)).casefold())]
         if mode=='作品':
             rows=library.role_covers(rows)
-        sort=self.sort.get()
-        if sort=='角色编号' and mode!='时间线':
-            rows.sort(key=lambda a:(a.project,self.numbers.get((a.project,a.role),float('inf')),a.role,a.name))
-        else:
-            rows.sort(key=lambda a:a.date if mode=='时间线' or sort.startswith('时间') else a.size if sort=='文件大小' else a.name,
-                      reverse=(sort!='时间 ↑' if mode=='时间线' else sort in ('时间 ↓','文件大小')))
+        if mode=='时间线':rows.sort(key=lambda a:a.date,reverse=True)
+        else:rows.sort(key=library.number_order(self.numbers,self.sort.get()==SORTS[1]))
         self.shown=rows
-        if mode=='对比' and len(self.pair)==2:self.shown=[self.bykey[k] for k in self.pair]
-        section='角色文件' if mode=='迭代' and self.scope[0]=='角色' else mode
+        section={'迭代':'角色文件' if self.scope[0]=='角色' else '文件','时间线':'记录'}.get(mode,mode)
         self.heading.set(('全库搜索' if q else self.scope[-1])+'   /   '+section+'     '+str(len(self.shown)))
         self.canvas.yview_moveto(0);self.relayout()
 
@@ -434,10 +438,7 @@ class LibraryDesk(ArtistDesk):
         if self.mode.get()=='时间线':
             self.cells=[(a,8,6+i*52,width-16,48) for i,a in enumerate(self.shown)]
             height=len(self.cells)*52+8
-        elif self.mode.get()=='对比' and len(self.pair)==2:
-            w=max(30,(width-28)//2);h=max(100,self.canvas.winfo_height()-100)
-            self.cells=[(a,8+i*(w+8),12,w,h) for i,a in enumerate(self.shown)];height=h+64
-        else:self.cells,height=library.positions(self.shown,width,self.scale.get(),self.layout.get(),26 if self.mode.get()=='作品' else 39)
+        else:self.cells,height=library.positions(self.shown,width,self.scale.get(),'等高排列',26 if self.mode.get()=='作品' else 39)
         self.canvas.configure(scrollregion=(0,0,width,max(1,height)))
         self.queue_paint()
 
@@ -504,7 +505,7 @@ class LibraryDesk(ArtistDesk):
         for a,x,top,w,h in self.cells:
             if top>bottom+180 or top+h+42<y-180:continue
             self.visible.append((a,x,top,w,h))
-            active=a.key==self.current;selected=a.key in self.pair
+            active=a.key==self.current
             if self.mode.get()=='时间线':
                 c.create_text(x+3,top+10,anchor='w',text=(a.date[:16].replace('T',' ') or '时间未知'),fill=theme.p.muted)
                 c.create_text(x+3,top+30,anchor='w',text=(a.role+'   '+a.name).strip()[:72],fill=theme.p.accent if active else theme.p.text)
@@ -527,7 +528,7 @@ class LibraryDesk(ArtistDesk):
                 shown=self.stand_in(a)
                 msg=('暂无可用作品预览' if placeholder else '') or self.failed.get(shown.fingerprint) or shown.problem or ('正在读取' if shown.ext in library.PREVIEW else '源文件')
                 c.create_text(x+w/2,top+h/2,text=msg,width=max(30,w-10),fill=theme.p.muted)
-            if active or selected:c.create_rectangle(x+1,top+1,x+w-1,top+h-1,outline=theme.p.accent,width=2)
+            if active:c.create_rectangle(x+1,top+1,x+w-1,top+h-1,outline=theme.p.accent,width=2)
             title=self.role_title(a) if cover else a.name
             cap=max(5,int(w/10))
             c.create_text(x,top+h+10,anchor='w',text=title if len(title)<=cap else title[:cap-1]+'…',fill=theme.p.text,font=('Microsoft YaHei UI',10,'bold') if cover else ('Microsoft YaHei UI',9))
@@ -538,7 +539,6 @@ class LibraryDesk(ArtistDesk):
         if not self.shown:
             msg='当前范围没有关联角色的美术资产。' if self.mode.get()=='作品' else '此范围没有符合条件的资料'
             c.create_text(max(90,c.winfo_width()/2),55,text=msg,width=max(120,c.winfo_width()-32),fill=theme.p.muted)
-        if self.mode.get()=='对比' and len(self.pair)<2:self.heading.set('版本对比   /   单击两份图片并排查看   '+str(len(self.pair))+'/2')
 
     def hit(self,e):
         x=self.canvas.canvasx(e.x);y=self.canvas.canvasy(e.y)
@@ -548,7 +548,6 @@ class LibraryDesk(ArtistDesk):
         a=self.hit(e)
         if a:
             self.current=a.key
-            if self.mode.get()=='对比' and len(self.pair)<2:self.add_pair()
             self.inspect();self.queue_paint()
 
     def enter_role(self,asset):
@@ -558,7 +557,6 @@ class LibraryDesk(ArtistDesk):
         if key is None:return
         self.scope=path
         self.current=asset.key
-        self.kind.set('所有阶段')
         self.mode.set('迭代')
         self.query.set('')
         self.tree.selection_set(key);self.tree.see(key)
@@ -569,8 +567,7 @@ class LibraryDesk(ArtistDesk):
         if not asset:return
         self.current=asset.key
         self.inspect();self.queue_paint()
-        theme.popup(self.canvas,[('打开预览',self.open_current),('加入或移出对比',self.add_pair),
-                               ('编辑分类和备注',self.edit_asset)],event.x_root,event.y_root)
+        theme.popup(self.canvas,[('打开预览',self.open_current),('编辑分类和备注',self.edit_asset)],event.x_root,event.y_root)
 
     def double(self,e):
         a=self.hit(e)
@@ -590,14 +587,6 @@ class LibraryDesk(ArtistDesk):
         a=self.stand_in(a) or a        # a PSD opens as its PNG; without one she asked for this file, so it is read now
         self.app.run('读取完整构图…',lambda:library.preview(a,self.root_path,self.app.cloud)[0],
                      lambda im:Lightbox(self.app.root,[(a.name,im)]) if self.live() else None)
-
-    def add_pair(self):
-        a=self.bykey.get(self.current)
-        if not a or a.ext not in library.PREVIEW:return
-        if a.key in self.pair:self.pair.remove(a.key)
-        else:self.pair=(self.pair+[a.key])[-2:]
-        if len(self.pair)==2:self.mode.set('对比')
-        self.filter_changed();self.inspect()
 
     def info_text(self,text):
         position=self.info.yview()[0] if getattr(self,'info_key',None)==(self.current,self.scope) else 0
@@ -620,7 +609,6 @@ class LibraryDesk(ArtistDesk):
         self.role_panel.place_forget()
         if self.detail_key!=self.current:self.advanced=False;self.detail_key=self.current
         a=self.bykey.get(self.current);self.poster.delete('all');self.large=None
-        self.compare_button.configure(text='移出对比' if self.current in self.pair else '加入版本对比')
         review=bool(a and a.key.startswith('log:') and a.records and a.records[0].verdict=='待确认')
         self.edit_button.configure(text='确认创作记录' if review else '编辑分类和备注',
                 state='normal' if a and (a.remote.get('id') or review) else 'disabled')

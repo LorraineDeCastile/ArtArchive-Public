@@ -52,7 +52,7 @@ class SidebarTree(ttk.Treeview):
 
     def set_node(self,iid,title,count,kind='folder'):
         self.kinds[iid]=kind
-        super().item(iid,text=title,values=(f'{count:,}',))
+        super().item(iid,text=title,values=('' if count is None else f'{count:,}',))
         self.schedule_icons()
 
     def schedule_icons(self,*_):

@@ -258,6 +258,24 @@ def role_covers(assets):
     return covers
 
 
+def archive_roles(assets,folders=()):
+    """{project: {role}} of the role archives that exist: a role with files, or a role folder that is still empty
+    (folders: (project directory, role), role '' for a project directory itself). The names the program knows for
+    reading sessions (the 108 heroes, the Three Kingdoms) are not archives and are not listed."""
+    roles=defaultdict(set)
+    for project,role in [*((a.project,a.role) for a in assets),*folders]:
+        roles[project].update([role] if role else [])
+    return roles
+
+
+def number_order(numbers,descending=False):
+    """Sort key for works by their role's number, as a number (2 before 10); roles without one come last."""
+    def key(a):
+        number=numbers.get((a.project,a.role))
+        return (number is None,0 if number is None else -number if descending else number,'水浒' not in a.project,a.project,a.role,a.name)
+    return key
+
+
 def role_numbers(assets,catalog):
     """Prefer the archive folder's number, then a registered number or roster code."""
     numbers={}

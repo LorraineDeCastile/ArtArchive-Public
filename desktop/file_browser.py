@@ -115,12 +115,14 @@ class FileBrowser:
             try:
                 result,issues=job.result()
                 changed=result.entries!=self.catalog.entries
+                roles=self.desk.role_folders()
                 self.catalog=result;self.issues=issues
                 if changed:
                     position=(self.table if self.view.get()=='详细列表' else self.canvas).yview()
                     self.refresh_tree();self.render()
                     if position:(self.table if self.view.get()=='详细列表' else self.canvas).yview_moveto(position[0])
                     self.app.store.set(self.key,result.dump())
+                    if self.desk.role_folders()!=roles:self.desk.roles_changed()    # a role archive was added or removed
                 if self.desired:self.follow(*self.desired)
                 if issues:self.caption.set(f'{len(issues)} 处读取受限')
             except (OSError,ValueError) as exc:self.caption.set(str(exc)[:45])

@@ -63,9 +63,8 @@ def smoke(path):
         desk.switch_mode('作品');assert desk.shown==[first] and not first.confirmed
         desk.enter_role(first);assert desk.scope==('角色',first.project,first.role) and first in desk.shown
         desk.switch_mode('时间线');assert any(a.records for a in desk.shown)
-        desk.switch_mode('对比');desk.current=first.key;desk.add_pair()
-        assert desk.pair==[first.key]
-        desk.layout.set('等宽瀑布流');desk.switch_mode('迭代')
+        desk.switch_mode('迭代')
+        assert list(desk.modebuttons)==['作品','全部文件']
         desk.panes.sash_place(0,212,0);root.geometry('990x650');root.update()
         from desktop import file_catalog, drive
         from types import SimpleNamespace

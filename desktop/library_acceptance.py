@@ -208,6 +208,26 @@ class LibraryAcceptance(unittest.TestCase):
             self.assertEqual((im.size,dims),((40,60),(100,150)))
             self.assertEqual(a.status,library.PENDING)
 
+    def test_the_sidebar_counts_role_archives_that_exist_and_works_are_ordered_by_number(self):
+        from desktop import history
+        import desktop.library_desk as desk
+        self.assertEqual((desk.MODES,desk.SORTS),(('作品','全部文件'),('编号从小到大','编号从大到小')),'the entrances and orders she kept')
+        a=lambda project,role,name:SimpleNamespace(project=project,role=role,name=name)
+        files=[a('水浒传108将','武松','014 武松.png'),a('水浒传108将','武松','014 武松.psd'),a('水浒传108将','武松','草图.png'),
+               a('水浒传108将','林冲','006 林冲.png'),a('商业约稿','蔡文姬','001蔡文姬.png'),a('商业约稿','蔡文姬','合同.pdf'),a('未分项目','','散图.png')]
+        folders={('水浒传108将','鲁智深'),('水浒传108将','武松'),('新项目','')}
+        roles=library.archive_roles(files,folders)
+        self.assertEqual({p:sorted(n) for p,n in roles.items()},{'水浒传108将':['林冲','武松','鲁智深'],'商业约稿':['蔡文姬'],'未分项目':[],'新项目':[]},
+                         'one role however many files it holds; an empty role folder counts; nothing else')
+        known=history.Catalog(dict(projects=[dict(id='p',name='商业约稿')],characters=[]))
+        self.assertIn(('商业约稿','曹操'),{(p,n) for p,n,_ in known.roles.values()},'the names known for reading sessions')
+        self.assertNotIn('曹操',roles['商业约稿'],'are not role archives')
+        numbers={('水浒传108将','武松'):14,('水浒传108将','林冲'):6,('商业约稿','蔡文姬'):1,('水浒传108将','卢俊义'):2,('水浒传108将','柴进'):10}
+        works=[a('水浒传108将','柴进','x'),a('水浒传108将','卢俊义','x'),a('其他','无编号','x'),a('商业约稿','蔡文姬','x'),a('水浒传108将','武松','x'),a('水浒传108将','林冲','x')]
+        order=lambda down:[w.role for w in sorted(works,key=library.number_order(numbers,down))]
+        self.assertEqual(order(False),['蔡文姬','卢俊义','林冲','柴进','武松','无编号'],'2 before 10: by number, not by text')
+        self.assertEqual(order(True),['武松','柴进','林冲','卢俊义','蔡文姬','无编号'])
+
     def test_proportional_layout(self):
         items=[library.Asset(str(i),'art.png',w=w,h=h) for i,(w,h) in enumerate([(160,90),(100,150),(200,160)]*20)]
         for mode in ('等高排列','等宽瀑布流'):
