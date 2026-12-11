@@ -21,7 +21,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import re
-from desktop import contributions, contribution_sources as sources, curation, drive, history, library
+from desktop import contributions, contribution_sources as sources, curation, drive, hanzi, history, library
 from desktop.local import linked
 from desktop.style import feedback, model
 
@@ -314,22 +314,27 @@ def wholes(memory):
     return dict(kept) if isinstance(kept, dict) else {sid: 1 for sid in kept}
 
 
-def find(rows, words):
-    """The sessions she means: by the IDs in what she typed, or else by a piece of the title."""
+def match(rows, words):
+    """(the sessions she means, whether that is certain): by the IDs in what she typed, or else by a piece of the
+    title. Traditional and simplified characters are the same title. Certain is an ID or a title that holds her
+    words; sessions whose titles are merely close are offered, never taken without her."""
     ids = sources.identifiers(words)
     if ids:
-        return [row for row in rows if row['id'] in ids]
-    wanted = ''.join(words.split()).casefold()
-    title = lambda row: ''.join(str(row.get('title', '')).split()).casefold()
+        return [row for row in rows if row['id'] in ids], True
+    wanted = hanzi.fold(words)
+    title = lambda row: hanzi.fold(row.get('title', ''))
     exact = [row for row in rows if wanted and wanted in title(row)]
     if exact or len(wanted) < 4:
-        return exact
-    # No title holds these very characters. She may write the title in traditional characters while Codex kept
-    # it in simplified ones, or the other way round: titles sharing at least half of them, in order, are offered.
+        return exact, True
+    # No title holds these very characters: titles sharing at least half of them, in order, are offered.
     from difflib import SequenceMatcher
     share = lambda row: sum(block.size for block in SequenceMatcher(None, wanted, title(row), autojunk=False).get_matching_blocks())
     close = sorted(((share(row), n) for n, row in enumerate(rows)), reverse=True)
-    return [rows[n] for score, n in close if score * 2 >= len(wanted)][:8]
+    return [rows[n] for score, n in close if score * 2 >= len(wanted)][:8], False
+
+
+def find(rows, words):
+    return match(rows, words)[0]
 
 
 def adopt(root, owner, row, catalog, store, stop=lambda: False):
@@ -340,7 +345,7 @@ def adopt(root, owner, row, catalog, store, stop=lambda: False):
     sid = row['id']
     local = [p for p in row.get('paths', []) if root not in Path(p).parents]
     if not local:
-        raise ValueError('这个会话的原件不在这台电脑上。请在产生它的那台电脑上导入。')
+        raise ValueError('这个会话的原件不在这台电脑上。')
     said, talk = [], []
     state = read(Path(local[0]), sid, catalog, None, stop, general=said, dialogue=talk)
     kept, size = [], 0

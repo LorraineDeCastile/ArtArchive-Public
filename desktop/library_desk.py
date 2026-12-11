@@ -97,6 +97,9 @@ class LibraryDesk(ArtistDesk):
         self.pending_button=btn(bar,'',self.organize);self.menu_button=mb
         monitor=getattr(self.app,'contributions',None)
         self.show_pending(getattr(monitor,'pending',0))
+        # Shown only while an import she asked for here was answered by another computer and she has not looked yet.
+        self.news_button=btn(bar,'',self.import_session)
+        self.show_news(getattr(monitor,'news',[]))
         btn(bar,'v'+VERSION+' 更新记录',self.app.show_notes).pack(side='left',padx=4)
         if self.app.is_preview:label(bar,'PREVIEW 预览版 · 合成数据',theme.p.accent,9).pack(side='left',padx=10)
         self.app.theme_picker(bar).pack(side='right',padx=3)
@@ -725,6 +728,15 @@ class LibraryDesk(ArtistDesk):
             self.pending_button.configure(text=f'● 待确认会话 {count}',fg=theme.p.accent)
             self.pending_button.pack(side='left',padx=4,after=self.menu_button)
         else:self.pending_button.pack_forget()
+
+    def show_news(self,items):
+        """An import asked for on this computer was done, or needs her to choose, on the computer holding it."""
+        if not self.news_button.winfo_exists():return
+        if items:
+            done=sum(item['state']=='done' for item in items)
+            self.news_button.configure(text='● 历史会话已导入 · 看结果' if done else '● 历史会话待选择',fg=theme.p.accent)
+            self.news_button.pack(side='left',padx=4,after=self.menu_button)
+        else:self.news_button.pack_forget()
 
     def organize(self):
         from desktop.contribution_dialog import confirm_dialog

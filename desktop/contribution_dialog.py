@@ -4,13 +4,15 @@ Everyday: confirm_dialog, a short list of art sessions whose role the background
 Importing an earlier session by its ID or title: import_dialog; roles and series-wide words are found for her.
 Advanced settings only: session_dialog, the full list for linking by hand.
 """
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
+from threading import Thread
 import re
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from PIL import Image,ImageTk
-from desktop import contribution_auto,contribution_sources as sources,contributions,drive,history,library,theme
+from desktop import contribution_auto,contribution_requests as requests,contribution_sources as sources,contributions,drive,history,library,theme
 
 HERE='这里只列出这台电脑上的 Codex 会话和已经关联过的会话；在其他电脑上产生的会话，由那台电脑自己关联和整理。'
 
@@ -127,21 +129,50 @@ def import_report(found):
     return '\n\n'.join(lines)
 
 
+def request_report(items):
+    """The imports she left for the computer holding the original, as she reads them: the newest in full, the
+    ones before it in a line each. Returns (text, the request whose close titles she is asked to choose from)."""
+    if not items:return '',None
+    name=lambda item:'「'+item['words'][:60]+'」'
+    def when(value):
+        try:return datetime.fromisoformat(value).astimezone().strftime('%m-%d %H:%M')
+        except (TypeError,ValueError):return ''
+    first,answer=items[0],items[0].get('answer') or {}
+    if first['state']=='done':
+        try:found=import_report(answer['report'])
+        except (KeyError,TypeError,ValueError):found='已导入'+name(first)+'。'      # written by another version of the program
+        text=f"{answer.get('device','')}已在后台完成导入（{when(answer.get('time'))}），不需要再操作：\n\n"+found
+    elif first['state']=='choose':
+        text=name(first)+f"：{answer.get('device','')}上没有标题里带这些字的会话，\n只找到下面这些相近的。请点要导入的那一个，其余照旧自动完成："
+    elif first['state']=='unsent':
+        text=name(first)+'已保存在这台电脑上。\npCloud Drive 恢复后自动发出，不需要再操作。'
+    else:
+        text=name(first)+'已交给存有原件的电脑。\n那台电脑打开 ArtArchive 时会在后台自动导入、整理并同步，不需要再操作；完成后顶栏会提示。'
+        if first.get('looked'):
+            text+='\n\n已经查过、没有这个会话原件的电脑：'+'、'.join(first['looked'])+'。\n其他电脑打开 ArtArchive 后会接着查。如果标题记得不准，可以换成会话 ID 再输入一次。'
+        for failed in [a for a in first.get('answers',[]) if a.get('outcome')=='failed'][:1]:
+            text+=f"\n{failed.get('device','')}读取时遇到问题：{str(failed.get('reason',''))[:80]}。它下次启动时会再试。"
+    label=dict(done='已导入',choose='等你选一个',unsent='等 Drive 恢复',waiting='等待存有原件的电脑')
+    older=['· '+name(item)+' — '+label[item['state']] for item in items[1:5]]
+    if older:text+='\n\n更早交出去的：\n'+'\n'.join(older)
+    return text,first if first['state']=='choose' else None
+
+
 def import_dialog(desk):
     """Take in an earlier session by its ID or a piece of its title. One field and one button: the roles made in
-    it and what she said about the series as a whole are found for her."""
+    it and what she said about the series as a whole are found for her. A session whose original is on another
+    computer is left for that computer, which imports it in the background."""
     app=desk.app
     if app.busy:return
     root=drive.locate()
-    if not root:
-        messagebox.showinfo('导入历史创作会话','请先挂载原有 pCloud Drive。',parent=app.root);return
     owner=app.cloud.session['owner']
-    win=tk.Toplevel(app.root);win.title('导入历史创作会话');win.geometry('760x600');win.transient(app.root);win.configure(bg=theme.p.bg)
+    win=tk.Toplevel(app.root);win.title('导入历史创作会话');win.geometry('760x640');win.transient(app.root);win.configure(bg=theme.p.bg)
     tk.Label(win,bg=theme.p.bg,fg=theme.p.text,anchor='w',justify='left',wraplength=720,padx=14,pady=10,
              text='粘贴 Codex 会话 ID，或输入会话标题的一部分（例如：分析图片美术优缺点）。\n'
                   '导入一次，程序自动做两件事：把你自己的要求、判断和决定归入各角色的创作记录；\n'
                   '再通读你和AI的完整对话，把美术分析、知识和方案分类放进风格库。不需要逐个指定角色。\n'
-                  '会话原件只保存在产生它的那台电脑上，所以要在那台电脑上导入；导入的结果各台电脑都能看到。').pack(fill='x')
+                  '在哪台电脑输入都可以：原件不在这台电脑上时，要求会自动交给存有原件的那台电脑，\n'
+                  '它打开 ArtArchive 时在后台导入、整理并同步，结果各台电脑都能看到。').pack(fill='x')
     bar=tk.Frame(win,bg=theme.p.bg,padx=14);bar.pack(fill='x')
     words=tk.StringVar()
     entry=tk.Entry(bar,textvariable=words,bg=theme.p.field,fg=theme.p.text,insertbackground=theme.p.text,bd=0,font=('Microsoft YaHei UI',11))
@@ -150,8 +181,13 @@ def import_dialog(desk):
     picks=tk.Frame(win,bg=theme.p.bg,padx=14);picks.pack(fill='x',pady=(8,0))
     result=tk.Label(win,bg=theme.p.bg,fg=theme.p.text,anchor='nw',justify='left',wraplength=720,padx=14,pady=12,text='')
     result.pack(fill='both',expand=True)
+    here=lambda row:bool(root) and any(root not in Path(p).parents for p in row.get('paths',[]))
     def clear():
         for child in picks.winfo_children():child.destroy()
+    def offer(rows,choose,other=None):
+        for row in rows[:8]:
+            ttk.Button(picks,text=shown_title(row)[:46]+'　'+str(row.get('date',''))[:10],command=lambda r=row:choose(r)).pack(anchor='w',pady=2)
+        if other:ttk.Button(picks,text='都不是 · 交给其他电脑查找',command=other).pack(anchor='w',pady=(6,2))
     def take(row):
         clear();result.configure(text='正在读取「'+shown_title(row)+'」…')
         def done(found):
@@ -164,23 +200,53 @@ def import_dialog(desk):
             try:return contribution_auto.adopt(root,owner,row,history.Catalog(app.snapshot),app.store)
             except (OSError,ValueError) as error:return error
         app.run('导入历史创作会话…',work,lambda found:failed(found) if isinstance(found,Exception) else done(found))
-    def chosen(rows):
-        if not win.winfo_exists():return
+    def hand(text,instead=''):
+        """The original is not here: the computer that holds it imports it, now or when it is next open."""
         clear()
-        if not rows:
-            result.configure(text='这台电脑上没有找到这个会话。\n会话原件只保存在产生它的那台电脑上：请在那台电脑上打开 ArtArchive 再导入；'
-                                  '也可以换成会话 ID 或标题里的另一个词再试。');return
-        if len(rows)==1:take(rows[0]);return
-        result.configure(text=f'找到 {len(rows)} 个会话，请点要导入的那一个：')
-        for row in rows[:8]:
-            ttk.Button(picks,text=shown_title(row)[:46]+'　'+row['date'][:10],command=lambda r=row:take(r)).pack(anchor='w',pady=2)
+        try:item,sent=requests.send(root,app.store,owner,text,instead)
+        except ValueError as error:
+            result.configure(text=str(error));return
+        result.configure(text=request_report([item])[0])
+        app.status.set('已交给存有原件的电脑 · 后台自动导入' if sent else '要求已保存在这台电脑 · Drive 恢复后自动发出')
+        if sent:app.contributions.request()
+    def chosen(found):
+        if not win.winfo_exists():return
+        rows,sure=found;text=words.get()
+        clear()
+        if not rows:hand(text)
+        elif sure and len(rows)==1:take(rows[0]) if here(rows[0]) else hand(rows[0]['id'])
+        else:
+            result.configure(text=f'找到 {len(rows)} 个'+('' if sure else '标题相近的')+'会话，请点要导入的那一个：')
+            offer(rows,lambda row:take(row) if here(row) else hand(row['id']),lambda:hand(text))
     def search(*_):
         if not words.get().strip() or app.busy:return
         text=words.get()
-        app.run('查找会话…',lambda:contribution_auto.find(
+        if not root:hand(text);return                # without the Drive nothing can be filed now: the request waits here
+        app.run('查找会话…',lambda:contribution_auto.match(
             sources.discover(root,app.store.get('contribution-extra-sources-'+contributions.owner_key(owner),[])),text),chosen)
+    def asked(items):
+        """What she left for other computers earlier, and what came of it. Looking at it is all she has to do."""
+        if not win.winfo_exists() or not items:return
+        text,choose=request_report(items)
+        result.configure(text=text)
+        if choose:offer(choose['answer']['candidates'],lambda row:hand(row['id'],choose['id']))
+        seen=sorted({*app.store.get(requests.seen_key(owner),[]),*(item['id'] for item in items if item['state'] in ('done','choose'))})[-200:]
+        app.store.set(requests.seen_key(owner),seen)
+        app.contributions.news=[]
+        if hasattr(desk,'show_news'):desk.show_news([])
+    def earlier():
+        try:return [*requests.unsent(app.store,owner),*(requests.listing(root,owner) if root else [])]
+        except (OSError,ValueError):return requests.unsent(app.store,owner)
     go.configure(command=search);entry.bind('<Return>',search)
     win.words=words;win.search=search
+    # Read beside whatever she does first: a slow Drive must not keep her from typing and pressing 导入.
+    box=[]
+    Thread(target=lambda:box.append(earlier()),daemon=True).start()
+    def arrived():
+        if not win.winfo_exists():return
+        if not box:win.after(200,arrived)
+        elif not result.cget('text'):asked(box[0])
+    win.after(200,arrived)
     return win
 
 

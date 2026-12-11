@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from collections import defaultdict
 from pathlib import Path
-from desktop import drive,history,library,contributions,contribution_sources,contribution_auto
+from desktop import drive,history,library,contributions,contribution_sources,contribution_auto,contribution_requests
 from desktop.style import collect,model
 
 class ContributionMonitor:
@@ -14,6 +14,7 @@ class ContributionMonitor:
         self.pending=0;self.found=0              # art sessions waiting for the owner to name a role (shown; last counted)
         self.rows=[]                             # the last listing of the archive, so an unchanged file is not opened again
         self.taken=None                          # role -> sessions whose link was taken back, as the last check found them
+        self.served=[];self.news=[];self.tried=set()    # imports done for another computer; answers to what was asked here
         self.alarm=app.root.after(3500,self.start)
         app.root.bind('<Destroy>',self.closed,add='+')
 
@@ -44,6 +45,15 @@ class ContributionMonitor:
                 # Art sessions are found and linked without a dialog; only an unclear role waits for the owner.
                 try:made=contribution_auto.run(root,owner,sources,catalog,store,stop.is_set)
                 except (OSError,ValueError):pass
+            # An import she asked for on another computer is done here when this one holds the original; what
+            # she asked for here while the Drive was away is written now. No setting turns this off: she asked.
+            try:
+                contribution_requests.flush(root,store,owner)
+                self.served=contribution_requests.serve(root,owner,sources,catalog,store,stop.is_set,self.tried)
+                seen=set(store.get(contribution_requests.seen_key(owner),[]))
+                self.news=[item for item in contribution_requests.listing(root,owner) if item['state'] in ('done','choose')
+                           and item.get('device')==contribution_requests.device() and item['id'] not in seen]
+            except (OSError,ValueError):self.served=[]
             try:self.found=len(contribution_auto.waiting(store,owner,root,catalog,sources))
             except (OSError,ValueError):pass
             links,taken=contributions.index(root,owner)
@@ -110,9 +120,13 @@ class ContributionMonitor:
                 pending=self.pending=self.found
                 desk=getattr(self.app,'desk',None)
                 if hasattr(desk,'show_pending'):desk.show_pending(pending)
+                if hasattr(desk,'show_news'):desk.show_news(self.news)
+                served,self.served=self.served,[]
                 auto=(f'会话自动归入 {len(made)} 个角色（'+'、'.join(dict.fromkeys(r.split('/')[-1] for _,r in made))+'）· ' if made else '')
+                if served:auto='已按'+'、'.join(dict.fromkeys(str(item.get('device','')) for item,_ in served))+'的要求导入 '+'、'.join(
+                    '「'+str(report.get('title') or item['words'])[:30]+'」' for item,report in served)+' · '+auto
                 self.status=auto+f'人工贡献已核对 {len(docs)} 个角色'+(f' · {pending} 个会话待确认角色' if pending else '')+(' · '+self.note if self.note else '')
-                if docs or made:self.app.status.set(self.status)
+                if docs or made or served:self.app.status.set(self.status)
             except Exception as error:
                 self.note=str(error);self.app.status.set('人工贡献检查需重试 · '+self.note[:120])
         self.alarm=self.app.root.after(90000,self.start)

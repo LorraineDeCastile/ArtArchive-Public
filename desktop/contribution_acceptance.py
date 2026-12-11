@@ -1,10 +1,12 @@
 """Regression checks for source isolation, append parsing, adoption and immutable archives."""
 import base64
+from datetime import datetime,timedelta,timezone
 from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from PIL import Image
 from desktop import contribution_auto as auto,contribution_sources as sources,contribution_analysis as analysis,contributions,history,library
 
@@ -528,6 +530,117 @@ class WholeConversation(Sessions,unittest.TestCase):
         collect.refresh(self.root,'owner',WATER)
         self.assertEqual(material.saved(self.root,WATER)['counts'],dict(confirmed=1,knowledge=1,unverified=1,rejected=1))
 
+class AskedElsewhere(Sessions,unittest.TestCase):
+    """She types the ID or title wherever she is; the computer holding the original imports it in the background."""
+    def setUp(self):
+        super().setUp()
+        self.row=self.session(SID,[
+            message('这个系列统一用电影感的写实光影，不要卡通化',stamp='2026-10-01T08:00:00Z'),
+            message('武松的眼神要更凶狠，五官再立体一些，按我的要求修改',stamp='2026-10-01T08:10:00Z'),
+            message('这张图的面相缺少辨识度，五官的体积没有立起来。可以加强眉弓和鼻梁的结构，让眼神更锋利，保留皮肤的皱纹。',role='assistant'),
+            message('对，就按这个方向修改',stamp='2026-10-01T08:20:00Z')])
+        self.row['title']='分析图片美术优缺点'
+        self.other=self.session(OTHER,[message('整理一下项目排期表格')])
+        self.files=lambda:sorted(p.name for p in (self.root/'02_Codex原始记录').rglob('*.json'))
+
+    def at(self,name):
+        from desktop import contribution_requests as requests
+        return patch.object(requests.platform,'node',return_value=name)
+
+    def test_the_computer_holding_the_original_imports_what_was_asked_for_elsewhere(self):
+        from desktop import contribution_requests as requests
+        from desktop.contribution_dialog import request_report
+        before=sorted(p.read_bytes() for p in self.local.iterdir())
+        office=MemoryStore()
+        with self.at('OFFICE'):
+            asked,sent=requests.send(self.root,office,'owner','  分析圖片美術優缺點 ')
+            self.assertTrue(sent);self.assertEqual((asked['state'],asked['words']),('waiting','分析圖片美術優缺點'))
+            self.assertEqual(requests.send(self.root,office,'owner','分析圖片美術優缺點')[0]['id'],asked['id'],'the same words are asked once')
+            # The office computer holds no original of it: it says so once and imports nothing.
+            self.assertEqual(requests.serve(self.root,'owner',[],self.catalog,office),[])
+            self.assertEqual(requests.serve(self.root,'owner',[],self.catalog,office),[])
+        waiting,=requests.listing(self.root,'owner')
+        self.assertEqual((waiting['state'],waiting['looked']),('waiting',['OFFICE']))
+        self.assertIn('已经查过、没有这个会话原件的电脑：OFFICE',request_report([waiting])[0])
+        self.assertEqual(contributions.links(self.root,'owner'),[])
+        # A copy on the Drive is not an original this computer holds: reading it would pull it through the Drive.
+        copied=dict(self.row,paths=[str(self.root/'02_Codex原始记录'/'x.jsonl')])
+        with self.at('LAPTOP'):self.assertEqual(requests.serve(self.root,'owner',[copied],self.catalog,MemoryStore()),[])
+        with self.at('HOME'):
+            made=requests.serve(self.root,'owner',[self.other,self.row],self.catalog,self.store)
+            self.assertEqual([(item['id'],report['session']) for item,report in made],[(asked['id'],SID)])
+            count=len(self.files())
+            self.assertEqual(requests.serve(self.root,'owner',[self.other,self.row],self.catalog,self.store),[],'imported once')
+            self.assertEqual(len(self.files()),count)
+        done,=requests.listing(self.root,'owner')
+        self.assertEqual((done['state'],done['answer']['device']),('done','HOME'))
+        text,choose=request_report([done])
+        self.assertIsNone(choose)
+        for part in ('HOME已在后台完成导入','武松（2段要求）','系列通用：1条','你认可过的分析与方案1条'):self.assertIn(part,text)
+        # It is the same import as at that computer itself: roles linked as her own choice, both kinds of record kept.
+        self.assertEqual([(d['role'],d.get('auto')) for d in contributions.links(self.root,'owner')],[(WATER+'/014 武松',None)])
+        kept=contributions.imported(self.root,'owner')[SID]
+        self.assertEqual(([s['text'] for s in kept['statements']],[d['state'] for d in kept['dialogue']]),
+                         (['这个系列统一用电影感的写实光影，不要卡通化'],['confirmed']))
+        self.assertEqual(sorted(p.read_bytes() for p in self.local.iterdir()),before)      # the original is only read
+        # The release check counts what real imports left, so the result on her archive is seen without her help.
+        from maintenance import release_check
+        self.assertEqual(release_check.imports(self.root/'02_Codex原始记录'/'ArtArchive会话索引'),dict(
+            imported_sessions=[dict(form=2,own_words_about_series=1,ai_replies=dict(confirmed=1),ai_replies_left_out=0,roles_linked=1)],
+            import_requests=dict(asked=1,absent=2,done=1)))
+
+    def test_a_request_waits_for_the_drive_and_close_titles_are_offered_not_taken(self):
+        from desktop import contribution_requests as requests
+        from desktop.contribution_dialog import request_report
+        laptop=MemoryStore()
+        with self.at('LAPTOP'):
+            asked,sent=requests.send(None,laptop,'owner','分析图片的美术优点和缺点')
+            self.assertFalse(sent);self.assertEqual(asked['state'],'unsent')
+            requests.send(None,laptop,'owner','分析图片的美术优点和缺点')
+            self.assertEqual(len(requests.unsent(laptop,'owner')),1)
+            self.assertIn('pCloud Drive 恢复后自动发出',request_report(requests.unsent(laptop,'owner'))[0])
+            self.assertEqual(requests.listing(self.root,'owner'),[])
+            self.assertEqual(requests.flush(self.root,laptop,'owner'),1)       # the Drive is back
+            self.assertEqual((requests.unsent(laptop,'owner'),requests.flush(self.root,laptop,'owner')),([],0))
+        first,=requests.listing(self.root,'owner')
+        self.assertEqual((first['words'],first['device'],first['state']),('分析图片的美术优点和缺点','LAPTOP','waiting'))
+        # No title holds these very words. The close one is offered to her; nothing is imported behind her back.
+        with self.at('HOME'):
+            self.assertEqual(requests.serve(self.root,'owner',[self.other,self.row],self.catalog,self.store),[])
+        offered,=requests.listing(self.root,'owner')
+        self.assertEqual((offered['state'],[c['id'] for c in offered['answer']['candidates']]),('choose',[SID]))
+        self.assertEqual(contributions.links(self.root,'owner'),[])
+        text,choose=request_report([offered])
+        self.assertIn('请点要导入的那一个',text);self.assertEqual(choose['id'],offered['id'])
+        # Her click asks for that session by its ID, in place of the first request.
+        with self.at('LAPTOP'):picked,_=requests.send(self.root,laptop,'owner',SID,instead=offered['id'])
+        with self.at('HOME'):
+            self.assertEqual(len(requests.serve(self.root,'owner',[self.other,self.row],self.catalog,self.store)),1)
+        left=requests.listing(self.root,'owner')
+        self.assertEqual([(item['id'],item['state']) for item in left],[(picked['id'],'done')],'the replaced request is not shown again')
+        # Two sessions whose titles both hold her words: she chooses, also when one of them is asked for by title.
+        twin=dict(self.other,title='分析图片美术优缺点（续）')
+        with self.at('LAPTOP'):both,_=requests.send(self.root,laptop,'owner','分析图片美术')
+        with self.at('HOME'):self.assertEqual(requests.serve(self.root,'owner',[twin,self.row],self.catalog,self.store),[])
+        self.assertEqual({i['id']:i['state'] for i in requests.listing(self.root,'owner')}[both['id']],'choose')
+        # A request nobody could answer for weeks is neither looked at nor shown any more.
+        later=datetime.now(timezone.utc)+timedelta(days=requests.DAYS+1)
+        self.assertEqual(requests.listing(self.root,'owner',now=later),[])
+
+    def test_an_original_that_cannot_be_read_is_reported_and_tried_again_after_a_restart(self):
+        from desktop import contribution_requests as requests
+        from desktop.contribution_dialog import request_report
+        with self.at('OFFICE'):asked,_=requests.send(self.root,MemoryStore(),'owner',SID)
+        Path(self.row['paths'][0]).unlink()
+        tried=set()
+        with self.at('HOME'),patch.object(auto,'adopt',wraps=auto.adopt) as adopt:
+            self.assertEqual(requests.serve(self.root,'owner',[self.row],self.catalog,self.store,tried=tried),[])
+            self.assertEqual(requests.serve(self.root,'owner',[self.row],self.catalog,self.store,tried=tried),[])
+            self.assertEqual(adopt.call_count,1)
+        item,=requests.listing(self.root,'owner')
+        self.assertEqual((item['state'],item['looked'],tried),('waiting',['HOME'],{asked['id']}))
+        self.assertIn('HOME读取时遇到问题',request_report([item])[0])
+
 class SeveralComputers(Sessions,unittest.TestCase):
     """A session's original stays on the computer it was held on. Each computer reads what it holds; none
     replaces what another one read, and none writes when nothing of its own has changed."""
@@ -714,6 +827,48 @@ class MonitorFlow(Sessions,unittest.TestCase):
             self.assertIsNone(watch.document(role))
             self.assertNotIn('武松的披风请按我的标注调整',json.dumps(collect.saved(self.root,WATER),ensure_ascii=False))
             watch.pool.shutdown(wait=True)
+
+    def test_an_import_asked_for_elsewhere_is_done_filed_and_reported_without_a_click(self):
+        from unittest import mock
+        from desktop import contribution_monitor as monitor,contribution_requests as requests
+        from desktop.style import collect,material
+        home=Path(self.tmp.name)/'home';sessions=home/'.codex/sessions';sessions.mkdir(parents=True)
+        office=Path(self.tmp.name)/'office';(office/'.codex/sessions').mkdir(parents=True)
+        self.local=sessions
+        self.session(SID,[message('这个系列统一用电影感的写实光影，不要卡通化',stamp='2026-10-01T08:00:00Z'),
+                          message('武松的眼神要更凶狠，五官再立体一些，按我的要求修改',stamp='2026-10-01T08:10:00Z'),
+                          message('这张图的面相缺少辨识度，五官的体积没有立起来。可以加强眉弓和鼻梁的结构，让眼神更锋利，保留皮肤的皱纹。',role='assistant'),
+                          message('对，就按这个方向修改',stamp='2026-10-01T08:20:00Z')])
+        (home/'.codex/session_index.jsonl').write_text(json.dumps(dict(id=SID,thread_name='分析图片美术优缺点',updated_at='2026-10-01T09:00:00Z'),ensure_ascii=False)+'\n',encoding='utf-8')
+        known=dict(projects=[],characters=[])
+        def computer(name,folder):
+            hands=Hands();cloud=type('Cloud',(),dict(session=dict(owner='owner')))()
+            app=type('App',(),dict(root=hands,status=hands,cloud=cloud,online=True,paused=False,snapshot=known,store=PrefStore()))()
+            def check():
+                with mock.patch.object(Path,'home',return_value=folder),mock.patch.object(monitor.drive,'locate',return_value=self.root), \
+                     mock.patch.object(requests.platform,'node',return_value=name):
+                    watch=monitor.ContributionMonitor(app)
+                    watch.start();watch.future.result(timeout=60);watch.poll();watch.pool.shutdown(wait=True)
+                return watch,hands
+            return app,check
+        desk,at_office=computer('OFFICE',office);_,at_home=computer('HOME',home)
+        desk.store.data['pref']=dict(auto_link='off')                          # no setting stands in the way of what she asked for
+        with mock.patch.object(requests.platform,'node',return_value='OFFICE'):
+            requests.send(None,desk.store,'owner','分析圖片美術優缺點')            # typed while the Drive was away
+        watch,_=at_office()
+        self.assertEqual((watch.news,requests.unsent(desk.store,'owner'),[i['state'] for i in requests.listing(self.root,'owner')]),([],[],['waiting']))
+        watch,hands=at_home()
+        self.assertIn('已按OFFICE的要求导入 「分析图片美术优缺点」',hands.text)
+        role=WATER+'/014 武松'
+        self.assertEqual([r['instruction'] for r in watch.docs[role]['records']],['武松的眼神要更凶狠，五官再立体一些，按我的要求修改','对，就按这个方向修改'])
+        self.assertIn('电影感的写实光影',json.dumps(collect.saved(self.root,WATER),ensure_ascii=False))
+        self.assertEqual([n['state'] for n in material.saved(self.root,WATER)['items']],['confirmed'])
+        self.assertEqual(watch.news,[],'the computer that did it has nothing to be told')
+        watch,_=at_office()
+        self.assertEqual([(item['state'],item['answer']['device']) for item in watch.news],[('done','HOME')])
+        # She has looked: the top bar is quiet again.
+        desk.store.set(requests.seen_key('owner'),[item['id'] for item in watch.news])
+        self.assertEqual(at_office()[0].news,[])
 
     def test_a_lightweight_computer_files_its_sessions_like_any_other_and_reads_no_psd(self):
         from unittest import mock

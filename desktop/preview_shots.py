@@ -173,6 +173,23 @@ def main(out):
         shot('17-对话学习资料', '对话学习资料：AI 说的美术内容按她当时的回答分四类，不算她的审美偏好；分错了可以改（合成样例）', panel)
         panel.destroy()
         pump(.5)
+    # The same import asked for on a computer that does not hold the session: the one holding it did it in the
+    # background. Both computers are played here, with made-up names.
+    from desktop import contribution_requests, contribution_sources, drive, history
+    owner, mount = app.cloud.session['owner'], drive.locate()
+    away = preview.base() / 'shot-office'
+    away.mkdir(exist_ok=True)
+    with mock.patch.object(contribution_requests.platform, 'node', return_value='公司电脑'):
+        contribution_requests.send(mount, app.store, owner, '分析圖片美術優缺點')
+    with mock.patch.object(contribution_requests.platform, 'node', return_value='家用电脑'), mock.patch.object(Path, 'home', return_value=codex.parent):
+        contribution_requests.serve(mount, owner, contribution_sources.discover(mount), history.Catalog(app.snapshot), app.store)
+    with mock.patch.object(contribution_requests.platform, 'node', return_value='公司电脑'), mock.patch.object(Path, 'home', return_value=away):
+        window = contribution_dialog.import_dialog(desk)
+        window.geometry('760x640+220+90')
+        pump(2.5)
+        shot('18-其他电脑代为导入', '在没有原件的电脑上输入标题：存有原件的电脑在后台导入，这里显示它读到了什么（合成样例）', window)
+        window.destroy()
+        pump(.5)
     desk.show('detail', 'depth')
     pump(1.5)
     shot('12-详细资料-九个维度', '详细资料页：九个维度、全部历史意见与规范文字（二级页面）')
