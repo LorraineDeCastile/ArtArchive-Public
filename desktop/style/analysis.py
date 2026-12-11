@@ -51,6 +51,12 @@ def instructions(series, chapters):
   - `adoption` 为「已在定稿中核实保留」或「本人确认有效」的，是**已采用**的意见，可以作为经验的依据。
   - `adoption` 为「未核实是否采用」的，只是线索，不能单独支撑一条规范。
   - `before` / `after` 是这条意见对应的修改前后图片（如有）。
+- `input/dialogue.json`：她导入的历史会话里，AI 对美术的分析、知识、方法、诊断和方案（`ai_said`），以及她紧接着的回答（`her_answer`）。这是学习资料，不是她的原话，按 `state` 分四类：
+  - 「你认可过的分析与方案」：她明确认可，可以和已采用的意见一样作为依据（写规范时在 `guidance` 里用自己的话表述）。
+  - 「专业知识与方法」：有价值的专业内容，她没有表态。可以用来理解她的作品和意见、提高规范的专业性；**不能写成她的审美偏好**。
+  - 「未验证的建议」：AI 提出、她没有回应。只是线索。
+  - 「你否定过的方案」：她拒绝了。写规范时避开；与某条规范直接相关时写进它的 `not_when`。
+  分类由程序按她的回答判断，可能有误：与她的原话或作品矛盾时，以她的原话和作品为准。
 - `input/roles.json`：涉及的角色。请结合你对《水浒传》等原著人物的了解，判断每个角色的定位（如硬汉武将、年轻俊美、文士、女性角色、僧道等）。
 - `input/works.json` 与 `images/works/`：她的定稿作品（缩小副本）。请实际查看图片。
 - `images/compare/`：修改前后对比。请实际查看，理解每条意见改变了什么、为什么。
@@ -70,6 +76,7 @@ def instructions(series, chapters):
 ## 不可以做的事
 
 - 不要把未核实的意见当作既定风格。
+- 不要把 `dialogue.json` 里 AI 的内容当成她的审美偏好；`evidence` 仍然只能引用 `comments.json` 里她本人的意见。
 - 不要编造意见、角色或图片；`evidence` 和 `works` 只能引用 input/ 里存在的 id。
 - 不要因为某个词出现次数多就判定为系列风格，要看它在什么情况下被采用。
 - 不要输出任何图片或修改任何现有文件。
@@ -177,6 +184,12 @@ def make_pack(root, series, doc, works, chapters, catalog, now=None):
     def put(name, value):
         data = value.encode('utf-8') if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1).encode('utf-8')
         storage.write_once(root, [*base, *name.split('/')], data)
+    from desktop.style import material
+    learned = material.saved(root, series) or {}
+    put('input/dialogue.json', [dict(id='d' + item['id'][:10], state=dict(material.STATES)[item['state']], role=item['role'],
+                                     ai_said=item['text'], her_answer=item['reply'], time=item['time'][:10],
+                                     sorted_by='本人' if item['by_owner'] else '程序按她的回答判断')
+                                for item in learned.get('items', [])])
     put('input/comments.json', comments)
     put('input/works.json', listed)
     put('input/roles.json', [dict(role=role) for role in roles])

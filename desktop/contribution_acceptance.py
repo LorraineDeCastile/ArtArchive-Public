@@ -435,7 +435,98 @@ class ImportedSession(Sessions,unittest.TestCase):
         self.assertEqual(auto.pending(self.store,'owner'),{OTHER:['林冲']})
         told=import_report(auto.adopt(self.root,'owner',self.row,self.catalog,self.store))
         self.assertIn('武松（3段要求）、蔡文姬（1段要求）',told);self.assertIn('系列通用：2条',told)
-        self.assertIn('AI 的回复不会被当成你的经验',told);self.assertNotIn(SID,told)
+        self.assertIn('创作记录只记你自己的发言',told);self.assertNotIn(SID,told)
+
+AI=lambda text,stamp:message(text,stamp=stamp,role='assistant')
+
+class WholeConversation(Sessions,unittest.TestCase):
+    """One import, two readers. The creation record keeps the owner's own words, judgments and decisions and nothing
+    the AI said. The style library reads the whole conversation and sorts what the AI said by her answer to it."""
+    KNOWLEDGE='电影感写实的关键在于光影和虚实：主光方向统一，视觉中心的对比度最高，远景降低对比并适当虚化，材质的高光要按金属、皮革、布料分别控制。'
+    AGREED='我的分析是这张图的面相缺少辨识度，五官的体积没有立起来，眼神偏平。可以加强眉弓和鼻梁的结构，让眼神更锋利，同时保留皮肤的皱纹和风霜感。'
+    REFUSED='建议把构图改成人物居中、对称的正面视角，并在背景加入发光的金色粒子特效，这样画面更华丽，质感也更统一。'
+    OPEN='建议后续可以尝试把披风的材质换成丝绸，增加高光和细节刻画，让布料的质感更精细。需要我直接生成一版吗？'
+    def setUp(self):
+        super().setUp()
+        self.row=self.session(SID,[
+            message('分析一下这张图片的美术优缺点',image(),stamp='2026-10-01T08:00:00Z'),
+            AI(self.KNOWLEDGE,'2026-10-01T08:01:00Z'),
+            message('武松的脸再看一下，现在的面相太普通了',stamp='2026-10-01T08:02:00Z'),
+            AI(self.AGREED,'2026-10-01T08:03:00Z'),
+            message('对，就按这个方向修改',stamp='2026-10-01T08:04:00Z'),
+            AI('已经按要求生成了新的图片，文件保存在输出目录。','2026-10-01T08:05:00Z'),
+            AI(self.REFUSED,'2026-10-01T08:06:00Z'),
+            message('不要，这不是我想要的，太AI了',stamp='2026-10-01T08:07:00Z'),
+            AI(self.OPEN,'2026-10-01T08:08:00Z'),
+            message('武松的披风边缘再破损一点，保留虎皮的纹理走向',stamp='2026-10-01T08:09:00Z'),
+            AI('ArtArchive 软件的 API 权限需要在设置里打开，构图和光影的设置项在高级设置页面，材质和质感的选项也在那里。','2026-10-01T08:10:00Z'),
+            message('这版可以，定稿',stamp='2026-10-01T08:11:00Z')])
+        self.row['title']='分析图片美术优缺点'
+
+    def test_the_style_library_sorts_what_the_ai_said_by_her_answer(self):
+        from desktop.style import brief,collect,material
+        found=auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        self.assertEqual(found['dialogue'],dict(confirmed=1,knowledge=1,unverified=1,rejected=1))
+        collect.refresh(self.root,'owner',WATER)
+        doc=material.saved(self.root,WATER)
+        by={item['state']:item for item in doc['items']}
+        self.assertEqual({state:item['text'] for state,item in by.items()},
+                         dict(confirmed=self.AGREED,knowledge=self.KNOWLEDGE,unverified=self.OPEN,rejected=self.REFUSED))
+        self.assertEqual((by['confirmed']['reply'],by['confirmed']['role']),('对，就按这个方向修改','武松'))
+        self.assertEqual(by['rejected']['reply'],'不要，这不是我想要的，太AI了')
+        self.assertEqual(len(doc['items']),4,'a report of work done and software talk are not learning material')
+        # What the AI said never becomes her words: no comment, no rule and no experience of hers comes from it.
+        mine=json.dumps(collect.saved(self.root,WATER),ensure_ascii=False)
+        for text in (self.KNOWLEDGE,self.AGREED,self.REFUSED,self.OPEN):self.assertNotIn(text[:20],mine)
+        told,_=brief.sync(self.root,WATER)
+        self.assertNotIn(self.KNOWLEDGE[:20],json.dumps([told['rules'],told['experience']],ensure_ascii=False))
+        # An agent reads three headings, each under its own name; a suggestion she never answered is only counted.
+        learned=told['material']
+        self.assertEqual(([m['text'] for m in learned['confirmed']],[m['text'] for m in learned['knowledge']],
+                          [m['text'] for m in learned['rejected']],learned['unverified']),([self.AGREED],[self.KNOWLEDGE],[self.REFUSED],1))
+        self.assertEqual(brief.for_role(told,WATER+'/006 林冲')['material']['confirmed'],[],'said while making 武松: not 林冲\'s')
+        self.assertEqual(len(brief.for_role(told,WATER+'/006 林冲')['material']['knowledge']),1,'said of no role: everyone\'s')
+        # She can move an item that was sorted wrongly, and her sorting stays when the session is read again.
+        material.decide(self.root,WATER,by['unverified']['id'],'rejected')
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        collect.refresh(self.root,'owner',WATER)
+        again={item['id']:item for item in material.saved(self.root,WATER)['items']}
+        self.assertEqual((again[by['unverified']['id']]['state'],again[by['unverified']['id']]['by_owner'],len(again)),('rejected',True,4))
+        with self.assertRaises(ValueError):material.decide(self.root,WATER,by['unverified']['id'],'her-taste')
+
+    def test_her_answer_decides_and_a_mixed_answer_decides_nothing(self):
+        for reply,expected in (('对，就按这个方向修改','confirmed'),('好的','confirmed'),('分析得很好，以后都按这个来','confirmed'),
+                               ('不要，这不是我想要的','rejected'),('不对','rejected'),('还是改回之前那版','rejected'),
+                               ('可以，但是眼神不要太凶','') ,('好不好看要看整体',''),('武松的披风再破一点',''),('','')):
+            self.assertEqual(auto.verdict(reply),expected,reply)
+
+    def test_the_creation_record_holds_her_own_contribution_only(self):
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        role=WATER+'/014 武松'
+        doc,_=contributions.process(self.root,'owner',role,{SID:self.row['paths']},[],self.catalog,MemoryStore())
+        self.assertEqual([(r['instruction'],r['kind']) for r in doc['records']],[
+            ('武松的脸再看一下，现在的面相太普通了','本人设计判断'),
+            ('对，就按这个方向修改','本人设计指导'),
+            ('不要，这不是我想要的，太AI了','本人设计指导'),
+            ('武松的披风边缘再破损一点，保留虎皮的纹理走向','本人设计指导'),
+            ('这版可以，定稿','本人采用决策')],'her judgments and her decision to adopt are hers; a plain question is not kept')
+        whole=json.dumps(doc,ensure_ascii=False)
+        for text in (self.KNOWLEDGE,self.AGREED,self.REFUSED,self.OPEN):self.assertNotIn(text[:20],whole)
+
+    def test_a_session_imported_by_the_earlier_version_is_read_again_by_itself(self):
+        from desktop.style import collect,material
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        memory=self.store.get(auto.key('owner'));memory['whole']=[SID];self.store.set(auto.key('owner'),memory)      # as 0.6.4 kept it
+        for path in (self.root/'02_Codex原始记录'/'ArtArchive会话索引'/contributions.owner_key('owner')/'imported').iterdir():path.unlink()
+        self.assertEqual(contributions.imported(self.root,'owner'),{})
+        auto.run(self.root,'owner',[self.row],self.catalog,self.store)             # the background check: no click of hers
+        self.assertEqual(len(contributions.imported(self.root,'owner')[SID]['dialogue']),4)
+        self.assertEqual(self.store.get(auto.key('owner'))['whole'],{SID:auto.IMPORT})
+        names=contributions.imported_names(self.root,'owner')
+        auto.run(self.root,'owner',[self.row],self.catalog,self.store)
+        self.assertEqual(contributions.imported_names(self.root,'owner'),names,'once is enough')
+        collect.refresh(self.root,'owner',WATER)
+        self.assertEqual(material.saved(self.root,WATER)['counts'],dict(confirmed=1,knowledge=1,unverified=1,rejected=1))
 
 class SeveralComputers(Sessions,unittest.TestCase):
     """A session's original stays on the computer it was held on. Each computer reads what it holds; none

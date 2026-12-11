@@ -10,11 +10,11 @@ from datetime import datetime, timezone
 import json
 import re
 
-from desktop.style import analysis, bible, collect, layers, model, rules, storage
+from desktop.style import analysis, bible, collect, layers, material, model, rules, storage
 
 SCHEMA = 'artarchive.style.brief/1'
 NAME = 'agent-brief.json'
-BASIS = ('feedback.json', analysis.CURRENT, bible.DECISIONS, model.EXEMPLARS, rules.CONFIRMED)
+BASIS = ('feedback.json', analysis.CURRENT, bible.DECISIONS, model.EXEMPLARS, rules.CONFIRMED, material.NAME)
 NEGATIVE = re.compile(r'不要|不能|不可|别再|避免|禁止|不许|去掉|太.{1,8}了')
 
 
@@ -69,7 +69,7 @@ def build(root, series, now=None):
         role_types=(findings or {}).get('role_types', []),
         exemplars=[dict(path=w['path'], role=w['path'].split('/')[2] if w['path'].count('/') >= 3 else '',
                         note=w.get('note', ''), chosen_by_owner=bool(chosen)) for w in works],
-        rules=listed, experience=experience,
+        rules=listed, experience=experience, material=material.for_agents(material.saved(root, series)),
         pending=[dict(title=r['title'], question=r['question']) for r in book['review']],
         conflicts=[dict(question=c['question'], note=c['note']) for c in book['conflicts']],
         counts=dict(rules=len(listed), experience=len(experience), pending=len(book['review']) + len(book['conflicts'])))
@@ -108,5 +108,8 @@ def for_role(doc, role):
     folder = _folder(role)
     keep = lambda rule: rule['scope'] == 'series' or folder in rule['roles']
     plain = lambda name: name.lstrip('0123456789 ._-')
+    learned = doc.get('material') or {}
+    mine = lambda items: [item for item in items if not item['role'] or plain(item['role']) == plain(folder)]
     return {**doc, 'role': folder, 'rules': [r for r in doc['rules'] if keep(r)],
+            'material': {key: mine(value) if isinstance(value, list) else value for key, value in learned.items()},
             'layers': [r for r in doc.get('layers', []) if r['layer'] != 'item' or plain(r['item']) == plain(folder)]}

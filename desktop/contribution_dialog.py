@@ -114,10 +114,16 @@ def import_report(found):
     if found['general']:
         lines.append(f"系列通用：{found['general']}条，已进入「{found['series']}」风格库。\n它们是你对整个系列说的话，作为你确认过的经验；可以在风格库里逐条撤回。")
     else:lines.append('没有读到针对整个系列的要求。')
+    talk=found.get('dialogue') or {}
+    if sum(talk.values()):
+        lines.append('风格库学习资料（通读了你和AI的完整对话）：\n'
+                     f"你认可过的分析与方案{talk['confirmed']}条、专业知识与方法{talk['knowledge']}条、"
+                     f"未验证的建议{talk['unverified']}条、你否定过的方案{talk['rejected']}条。\n"
+                     'AI的内容不算你的审美偏好，按你当时的回答分类。\n在「风格库→对话学习资料」里可以看，分错了可以改。')
     if found['waits']:lines.append('需要你点一下：'+'、'.join(found['waits'])+'有多个目录或属于其他系列，已放进「待确认会话」。')
     if found['elsewhere']:lines.append('还没有建档、暂时无处归入：'+'、'.join(label.split('/',1)[1] for label in found['elsewhere'])+'。')
     if found['loose']:lines.append(f"另有{found['loose']}段看不出属于哪个角色的内容原样保留，不需要处理。")
-    lines.append('只读取了你自己的话；AI 的回复不会被当成你的经验。\n会话原件没有被复制、移动或修改。')
+    lines.append('创作记录只记你自己的发言、手绘修改、判断和决定；\nAI的回复和生成图只作上下文和前后对比的凭据。会话原件没有被复制、移动或修改。')
     return '\n\n'.join(lines)
 
 
@@ -130,10 +136,11 @@ def import_dialog(desk):
     if not root:
         messagebox.showinfo('导入历史创作会话','请先挂载原有 pCloud Drive。',parent=app.root);return
     owner=app.cloud.session['owner']
-    win=tk.Toplevel(app.root);win.title('导入历史创作会话');win.geometry('720x520');win.transient(app.root);win.configure(bg=theme.p.bg)
-    tk.Label(win,bg=theme.p.bg,fg=theme.p.text,anchor='w',justify='left',wraplength=680,padx=14,pady=10,
+    win=tk.Toplevel(app.root);win.title('导入历史创作会话');win.geometry('760x600');win.transient(app.root);win.configure(bg=theme.p.bg)
+    tk.Label(win,bg=theme.p.bg,fg=theme.p.text,anchor='w',justify='left',wraplength=720,padx=14,pady=10,
              text='粘贴 Codex 会话 ID，或输入会话标题的一部分（例如：分析图片美术优缺点）。\n'
-                  '程序会自己找出里面每个角色的专属经验和整个系列的通用要求，不需要逐个指定角色。\n'
+                  '导入一次，程序自动做两件事：把你自己的要求、判断和决定归入各角色的创作记录；\n'
+                  '再通读你和AI的完整对话，把美术分析、知识和方案分类放进风格库。不需要逐个指定角色。\n'
                   '会话原件只保存在产生它的那台电脑上，所以要在那台电脑上导入；导入的结果各台电脑都能看到。').pack(fill='x')
     bar=tk.Frame(win,bg=theme.p.bg,padx=14);bar.pack(fill='x')
     words=tk.StringVar()
@@ -141,7 +148,7 @@ def import_dialog(desk):
     entry.pack(side='left',fill='x',expand=True,ipady=6);entry.focus_set()
     go=ttk.Button(bar,text='导入');go.pack(side='left',padx=(8,0))
     picks=tk.Frame(win,bg=theme.p.bg,padx=14);picks.pack(fill='x',pady=(8,0))
-    result=tk.Label(win,bg=theme.p.bg,fg=theme.p.text,anchor='nw',justify='left',wraplength=680,padx=14,pady=12,text='')
+    result=tk.Label(win,bg=theme.p.bg,fg=theme.p.text,anchor='nw',justify='left',wraplength=720,padx=14,pady=12,text='')
     result.pack(fill='both',expand=True)
     def clear():
         for child in picks.winfo_children():child.destroy()

@@ -7,12 +7,15 @@ import os
 import re
 from desktop import curation, drive, history
 from desktop.local import linked
+from desktop.style import feedback
 
 ID=re.compile(r'(?i)(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])')
 SELF=re.compile(r'我.{0,8}(?:手绘|手改|手动|画的|画了|改了|改过|修改|标注|重绘|精修)|我的.{0,6}(?:标注|修改|画|走向)')
 ACTION=re.compile(r'修改|调整|改成|重绘|重画|保留|去掉|移除|缩小|放大|不要|修正|按照|按我|贴图|边缘|走向|构图|光影')
 NOISE=re.compile(r'ArtArchive|软件|API|OAuth|权限审核|AGENTS.md|<send_user_message|<environment_context>|<permissions|<app-context>',re.I)
 REFERENCE=re.compile(r'参考图|参考素材|网上找|网上的|素材临摹')
+FORMAT=4          # 4: a design judgment or an adoption decision of hers is kept, as a request to change something always was
+ADOPT=re.compile('定稿|采用|采纳|就用这|就按这|按这个(?:方向|来|做)|用这[一版张个幅]|选这[一版张个幅]|选第.{0,2}[版张个幅]|这[一版张个幅]{1,2}(?:可以|通过|就对了|最好)|就这样定|确认用|保留这[一版张个幅]')
 GENERIC=re.compile(r'^(?:好|好的|对|可以|继续|开始|开始制作|开始修正|分析一下|再来|试试|是的)[吧呀啊。，！! ]*$')
 
 STOP='，。；！？,.;!?\n'
@@ -44,6 +47,11 @@ def follow(current,making):
     if len(making)==1:return making[0]
     if making and current not in making:return None
     return current
+
+def judgment(text):
+    """The owner judging or deciding something about the picture: it names what a picture is made of and says how
+    it is or should be (太、不够、要更…、保持…). A question or a request to analyse decides nothing."""
+    return bool(feedback.DECISION.search(text) and (curation.VISUAL.search(text) or any(feedback.classify(c) for c in feedback.clauses(text))))
 
 def identifiers(value):
     return sorted(set(v.lower() for v in ID.findall(value)))
@@ -100,7 +108,7 @@ def scan(path,sid,role,catalog,cached=None,stop=lambda:False):
     path=Path(path)
     if any(linked(p) for p in (path,*path.parents)):raise ValueError('会话原件包含链接')
     before=path.stat();cached=cached or {}
-    append=(cached.get('format')==3 and cached.get('offset',0)<=before.st_size and cached.get('offset',0)>0 and
+    append=(cached.get('format')==FORMAT and cached.get('offset',0)<=before.st_size and cached.get('offset',0)>0 and
             cached.get('tail')==_tail(path,cached['offset']) and
             (before.st_size>cached.get('size',0) or before.st_mtime_ns==cached.get('stamp')))
     messages=list(cached.get('messages',[])) if append else []
@@ -171,7 +179,8 @@ def scan(path,sid,role,catalog,cached=None,stop=lambda:False):
                 personal=bool(SELF.search(text))
                 # Words nominate a candidate only. Adoption requires separate image evidence.
                 generic_quality=len(re.findall('高清晰度|平滑渐变|消除噪点|高频杂乱|质感精修|保持画风一致|画面干净',text))>=3
-                specific=bool(ACTION.search(text) and len(text)>=12 and not generic_quality)
+                adopted=bool(ADOPT.search(text));judged=len(text)>=6 and judgment(text)
+                specific=bool((ACTION.search(text) and len(text)>=12 or judged or adopted) and not generic_quality)
                 if REFERENCE.search(text) and not personal:
                     exclusions['普通参考或素材']=exclusions.get('普通参考或素材',0)+1;continue
                 if not (personal and locs or specific):
@@ -180,12 +189,13 @@ def scan(path,sid,role,catalog,cached=None,stop=lambda:False):
                     last_user['pictures'].extend(locs);continue
                 last_user=dict(id=sha256((sid+'|'+when+'|'+text).encode()).hexdigest(),session=sid,speaker='user',
                                text=text,time=when,line=count,pictures=locs,personal=personal,
+                               kind='本人采用决策' if adopted and not ACTION.search(text) else '本人设计判断' if judged and not ACTION.search(text) else '本人设计指导',
                                source=str(path),offset=pos,line_sha256=sha256(line).hexdigest())
                 messages.append(last_user)
             elif context and locs:
                 messages.append(dict(session=sid,speaker='result',pictures=locs,time=when,line=count))
             if len(messages)>6000:raise ValueError('所选会话的本角色记录超过 6000 条，请缩小会话范围')
-    return dict(format=3,offset=offset,line=count,context=context,tail=_tail(path,offset),messages=messages,
+    return dict(format=FORMAT,offset=offset,line=count,context=context,tail=_tail(path,offset),messages=messages,
                 excluded=exclusions,size=before.st_size,stamp=before.st_mtime_ns)
 
 def read_picture(locator):

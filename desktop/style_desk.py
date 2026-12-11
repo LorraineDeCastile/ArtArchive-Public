@@ -117,6 +117,7 @@ class StyleDesk:
         self.app.theme_picker(bar).pack(side='right', padx=3)
         button(bar, '打开风格库文件夹', self.open_folder).pack(side='right', padx=4)
         button(bar, 'Skill 管理', self.open_skills).pack(side='right', padx=4)
+        button(bar, '对话学习资料', self.open_material).pack(side='right', padx=4)
         if self.app.is_preview:
             button(bar, '储存位置', self.open_storage).pack(side='right', padx=4)
         self.organize_button = button(bar, '重新整理', self.organize)
@@ -357,6 +358,10 @@ class StyleDesk:
                 changed, skipped = result
                 self.app.status.set(f'已安装或更新 {len(changed)} 项技能' + (f'，{len(skipped)} 项因本机改动过而保留' if skipped else '') + '。重新打开 Codex 或 Claude Code 后生效。')
             self.work(skills.sync, done, '正在安装技能…')
+
+    def open_material(self):
+        from desktop.material_panel import MaterialPanel
+        self.material_panel = MaterialPanel(self)
 
     def open_skills(self):
         from desktop.skill_panel import SkillPanel

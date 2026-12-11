@@ -77,6 +77,12 @@ class ContributionMonitor:
             place=lambda name:model.home(root,name)
             series={place(role.split('/')[0]):[] for role in roles}        # every library that still has linked sessions
             for role,doc in docs.items():series[place(role.split('/')[0])].append(role+'|'+doc['input_signature'])
+            # A session she imported carries words for the style library that belong to no role's record: the
+            # library is tidied when one arrives, also when no role's record changed or no role is linked at all.
+            arrived=contributions.imported_names(root,owner)
+            if arrived:
+                homes={place(name) for words in drive.CHARACTER_SERIES for name in model.all_series(root) if any(w in name for w in words)}
+                for name in homes:series.setdefault(name,[]).extend('imported|'+item for item in arrived)
             known='contribution-style-'+contributions.owner_key(owner);later=set(series)
             for name in sorted({*series,*map(place,store.get(known,[]))}):
                 mark=known+'-'+name;marks=sorted(series.get(name,[]))

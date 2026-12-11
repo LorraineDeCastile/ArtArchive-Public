@@ -131,27 +131,47 @@ def main(out):
     from unittest import mock
     from desktop import contribution_dialog
     session = '5e551017-0000-4000-8000-000000000001'
-    said = ('这个系列统一用电影感的写实光影，不要卡通化', '武松的眼神要更凶狠，五官再立体一些，按我的要求修改',
-            '披风的边缘再破损一点，保留虎皮的纹理走向', '以后所有角色的皮肤都要保留风霜和皱纹，不要磨皮',
-            '接着做林冲，盔甲按我的要求调整，保留磨损的质感', '枪缨改成暗红色，枪杆的走向保持不变')
+    said = (('user', '这个系列统一用电影感的写实光影，不要卡通化'),
+            ('assistant', '电影感写实的关键在于光影和虚实：主光方向统一，视觉中心的对比度最高，远景降低对比并适当虚化，'
+                          '材质的高光要按金属、皮革、布料分别控制，避免处处同样清晰。'),
+            ('user', '武松的眼神要更凶狠，五官再立体一些，按我的要求修改'),
+            ('assistant', '这张图的面相缺少辨识度，五官的体积没有立起来，眼神偏平。可以加强眉弓和鼻梁的结构，让眼神更锋利，'
+                          '同时保留皮肤的皱纹和风霜感。'),
+            ('user', '对，就按这个方向修改'),
+            ('assistant', '建议把构图改成人物居中、对称的正面视角，并在背景加入发光的金色粒子特效，这样画面更华丽，质感也更统一。'),
+            ('user', '不要，这不是我想要的，太AI了'),
+            ('user', '披风的边缘再破损一点，保留虎皮的纹理走向'),
+            ('assistant', '建议后续可以尝试把披风的材质换成丝绸，增加高光和细节刻画，让布料的质感更精细。需要我直接生成一版吗？'),
+            ('user', '以后所有角色的皮肤都要保留风霜和皱纹，不要磨皮'),
+            ('user', '接着做林冲，盔甲按我的要求调整，保留磨损的质感'), ('user', '枪缨改成暗红色，枪杆的走向保持不变'))
     codex = preview.base() / 'shot-home' / '.codex'
     (codex / 'sessions').mkdir(parents=True, exist_ok=True)
     events = [dict(type='session_meta', payload=dict(id=session))] + [
         dict(type='response_item', timestamp=f'2026-10-01T08:{n:02d}:00Z',
-             payload=dict(type='message', role='user', content=[dict(type='input_text', text=text)])) for n, text in enumerate(said)]
+             payload=dict(type='message', role=who, content=[dict(type='input_text' if who == 'user' else 'output_text', text=text)]))
+        for n, (who, text) in enumerate(said)]
     (codex / 'sessions' / f'rollout-2026-10-01T08-00-00-{session}.jsonl').write_text(
         '\n'.join(json.dumps(e, ensure_ascii=False) for e in events) + '\n', encoding='utf-8')
     (codex / 'session_index.jsonl').write_text(
         json.dumps(dict(id=session, thread_name='分析图片美术优缺点', updated_at='2026-10-01T09:00:00Z'), ensure_ascii=False) + '\n', encoding='utf-8')
     with mock.patch.object(Path, 'home', return_value=codex.parent):
         window = contribution_dialog.import_dialog(desk)
-        window.geometry('720x520+220+120')
+        window.geometry('760x600+220+100')
         window.words.set('分析图片')
         pump(.6)
         window.search()
         pump(4)
-        shot('16-导入历史会话', '导入历史创作会话：输入会话 ID 或标题的一部分，自动找出各角色的专属经验和系列通用要求（合成样例）', window)
+        shot('16-导入历史会话', '导入历史创作会话：导入一次，创作记录只记她自己的贡献，风格库通读她和 AI 的完整对话（合成样例）', window)
         window.destroy()
+        pump(.5)
+        desk.open_material()
+        pump(3)
+        panel = desk.material_panel
+        panel.geometry('1000x720+120+40')
+        panel.tree.selection_set(panel.tree.get_children()[0])
+        pump(1)
+        shot('17-对话学习资料', '对话学习资料：AI 说的美术内容按她当时的回答分四类，不算她的审美偏好；分错了可以改（合成样例）', panel)
+        panel.destroy()
         pump(.5)
     desk.show('detail', 'depth')
     pump(1.5)

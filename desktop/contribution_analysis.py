@@ -94,7 +94,7 @@ def analyze(messages,current,stop=lambda:False):
         for purpose,item in evidence:
             if item:
                 refs[purpose]=item['hash'];images[item['hash']]=item
-        row=dict(id=message['id'],instruction=message['text'],kind='本人上传 · 自述手改或标注' if own else '本人设计指导',
+        row=dict(id=message['id'],instruction=message['text'],kind='本人上传 · 自述手改或标注' if own else message.get('kind') or '本人设计指导',
                  attribution='依据原会话发言，绘制身份尚无独立证明' if own else '本人原始修改意见',
                  execution='AI 执行候选' if result else '未找到执行结果',check=checked,
                  images=refs,origins=[source_info(message)],missing=sorted(errors),

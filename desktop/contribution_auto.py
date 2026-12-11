@@ -10,9 +10,12 @@ that cannot be placed (several folders, or another series) waits for the owner. 
 cannot be told is kept as it is (loose): filed nowhere, not asked about, and still there when a later rule can
 place it. Nothing is copied, moved or deleted, and no authorship is claimed here.
 
-adopt() is the owner naming one session herself (by its ID or title): every role she made in it is linked,
-whatever the share of other talk and with or without pictures, and what she said about the series as a whole
-is kept for the style library. Still only her own words; the replies of the AI are never read as hers.
+adopt() is the owner naming one session herself (by its ID or title), and it serves two readers at once.
+The creation record: every role she made in it is linked, whatever the share of other talk and with or without
+pictures; that record is made of her own words and pictures only, the AI's replies are context there and
+never her contribution. The style library: it reads the whole conversation, her words about the series and
+what the AI said about the art, each reply of the AI kept with her answer to it and sorted by that answer
+(confirmed, knowledge, unverified, rejected), so that what the AI proposed is never taken for her taste.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -69,13 +72,48 @@ def about_series(text):
                 and (curation.VISUAL.search(text) or any(feedback.classify(clause) for clause in feedback.clauses(text))))
 
 
-def read(path, sid, catalog, cached=None, stop=lambda: False, general=None):
+IMPORT = 2                      # 2: the AI's art talk is read for the style library as well
+DIALOGUE_BYTES = 3 * 1024**2    # of the AI's replies kept from one session; what is beyond is counted, not kept
+STATES = ('confirmed', 'knowledge', 'unverified', 'rejected')
+APPROVE = re.compile(r'^(?:好的?|对的?|可以|行|嗯+|是的|没错|不错|很好|很棒|太好了|完美|同意|认可|满意|喜欢|ok|OK)(?![不没])'
+                     '|就按这|按这个|按你说的|照这个|就这样做|就这么做|这个方向(?:对|好|可以|没问题)|说得对|分析得(?:对|很好|不错|很准|到位)'
+                     '|采用这|就用这|以后(?:都|也)?按这|有道理|正是我想要')
+REJECT = re.compile('^(?:不对|不行|不好|不是|不要|不用|别|错了|不喜欢|不采用|不认可|算了)'
+                    '|不是我(?:想要|要的)|不对|不行|不喜欢|不采用|不认可|改回|还原|否定|完全不|没有采纳|太(?:AI|假|油|塑料)')
+BUT = re.compile('但是?|不过|只是|可是|然而|除了')
+PROPOSAL = re.compile('建议|可以尝试|不妨|可以考虑|方案[一二三四ABCD1-4]|要不要|是否需要|需要我|如果你(?:愿意|希望|想)|我(?:会|将|可以|来)(?:把|为|帮|给|先)|下一步|接下来我')
+
+
+def verdict(reply):
+    """What her answer says of the AI's reply before it: 'confirmed', 'rejected', or '' when it does neither
+    clearly. An answer that agrees and objects at once decides neither."""
+    text = ' '.join((reply or '').split())
+    if not text:
+        return ''
+    yes, no = bool(APPROVE.search(text)), bool(REJECT.search(text))
+    if yes and no or yes and BUT.search(text) and feedback.DECISION.search(text):
+        return ''
+    return 'confirmed' if yes else 'rejected' if no else ''
+
+
+def art_talk(text):
+    """Whether a reply of the AI is about the art itself: analysis, knowledge, method, diagnosis or a proposal.
+    Reports of work done, software and filing talk are not learning material."""
+    if len(text) < 40 or sources.NOISE.search(text[:400]) or curation.DEV.search(text[:400]):
+        return False
+    words = {word for clause in feedback.clauses(text[:1500]) for found in feedback.classify(clause).values() for word in found}
+    return len(words) >= 2
+
+
+def read(path, sid, catalog, cached=None, stop=lambda: False, general=None, dialogue=None):
     """Follow the role being made through the owner's requests. Continues where the last read stopped.
 
     names: requests that name a role as the one being made; shown: roles whose part carries a picture;
     first / picture: a role's first such request and the newest picture of its part, for the owner's eyes;
     loose: art requests made while no single role was in hand, kept where they are.
     general: a list to receive, in full, what she said about the series as a whole (see about_series).
+    dialogue: a list to receive what the AI said about the art, each with the role in hand, her answer to it and
+    what that answer makes of it. For the style library only; nothing of it enters names, shown or loose.
     """
     path = Path(path)
     if any(linked(p) for p in (path, *path.parents)):
@@ -120,6 +158,12 @@ def read(path, sid, catalog, cached=None, stop=lambda: False, general=None):
                 speaker, texts, refs = history.parts(event)
             except (ValueError, UnicodeError):
                 continue
+            if speaker == 'assistant' and dialogue is not None:
+                said = '\n'.join(texts).strip()
+                if art_talk(said):
+                    when = str(event.get('timestamp') or '')
+                    dialogue.append(dict(id=sha256((sid + '|ai|' + when + '|' + said).encode()).hexdigest(), time=when,
+                                         role=current or '', text=said, reply='', state='', open=True))
             if speaker not in ('user', 'generated'):
                 continue
             seen = None
@@ -138,6 +182,13 @@ def read(path, sid, catalog, cached=None, stop=lambda: False, general=None):
                 text = curation.request_text(raw)
                 if not text or text.startswith('<send_user_message_question_reply>'):
                     continue
+                if dialogue:
+                    # Her next words answer what the AI said since she last spoke; they judge the last of it.
+                    waiting = [note for note in dialogue if note.get('open')]
+                    for note in waiting:
+                        del note['open']
+                    if waiting and not sources.NOISE.search(text):
+                        waiting[-1].update(reply=' '.join(text.split())[:400], state=verdict(text))
                 if (sources.NOISE.search(text) or curation.ADMIN.search(text)
                         or FILING.search(text) and not sources.SELF.search(text)):
                     noise += 1
@@ -169,6 +220,11 @@ def read(path, sid, catalog, cached=None, stop=lambda: False, general=None):
             if seen and current:
                 shown[current] = True           # the newest picture of a role's part stands for it when she is asked
                 picture[current] = seen
+    for note in dialogue or ():
+        note.pop('open', None)
+        # No verdict of hers: a proposal stays an unverified suggestion; analysis, knowledge and method are
+        # professional knowledge. Neither is her preference.
+        note['state'] = note['state'] or ('unverified' if PROPOSAL.search(note['text']) else 'knowledge')
     return dict(format=FORMAT, offset=offset, tail=_tail(path, offset), size=before.st_size, stamp=before.st_mtime_ns,
                 names=names, shown=shown, first=first, picture=picture, noise=noise, current=current, parts=parts,
                 loose=loose)
@@ -204,7 +260,7 @@ def run(root, owner, rows, catalog, store, stop=lambda: False, budget=BUDGET):
         ignored = {}                                 # an unreleased build kept a plain list here
     notes = {}
     states = memory.get('states', {})
-    whole = set(memory.get('whole', []))             # sessions she imported herself
+    whole = wholes(memory)                           # sessions she imported herself
     made = []
     for row in rows:                                  # newest first, as discover() returns them
         sid = row['id']
@@ -240,8 +296,22 @@ def run(root, owner, rows, catalog, store, stop=lambda: False, budget=BUDGET):
                       and not any((sid, role) in pairs for role in choices.get(tuple(label.split('/', 1)), []))]
         if open_names:
             notes[sid] = open_names[:4]
-    store.set(key(owner), dict(states=states, notes=notes, ignored=ignored, whole=sorted(whole)))
+    store.set(key(owner), dict(states=states, notes=notes, ignored=ignored, whole=whole))
+    # A session she imported is imported once. One taken in by an earlier form of the import is read again here,
+    # by itself, for what that form did not yet read (0.6.4: the AI's replies for the style library).
+    for row in rows:
+        if whole.get(row['id'], IMPORT) < IMPORT and not stop() and any(root not in Path(p).parents for p in row['paths']):
+            try:
+                adopt(root, owner, row, catalog, store, stop)
+            except (OSError, ValueError, InterruptedError):
+                pass
     return made
+
+
+def wholes(memory):
+    """{session: the form it was imported in}. 0.6.4 kept a plain list, read before the AI's replies were."""
+    kept = memory.get('whole', {})
+    return dict(kept) if isinstance(kept, dict) else {sid: 1 for sid in kept}
 
 
 def find(rows, words):
@@ -271,8 +341,15 @@ def adopt(root, owner, row, catalog, store, stop=lambda: False):
     local = [p for p in row.get('paths', []) if root not in Path(p).parents]
     if not local:
         raise ValueError('这个会话的原件不在这台电脑上。请在产生它的那台电脑上导入。')
-    said = []
-    state = read(Path(local[0]), sid, catalog, None, stop, general=said)
+    said, talk = [], []
+    state = read(Path(local[0]), sid, catalog, None, stop, general=said, dialogue=talk)
+    kept, size = [], 0
+    for note in talk:                                # newest replies are not preferred: the session is kept in order
+        note['text'] = note['text'][:contributions.DIALOGUE_TEXT]
+        size += len(note['text'].encode('utf-8'))
+        if size > DIALOGUE_BYTES:
+            break
+        kept.append(note)
     allowed, choices = targets(root, catalog), folders(root, catalog)
     link, ask = decide(state, allowed, whole=True)
     pairs = {(doc['session'], doc['role']) for doc in contributions.links(root, owner) if not doc.get('auto')}
@@ -285,10 +362,10 @@ def adopt(root, owner, row, catalog, store, stop=lambda: False):
         names = model.all_series(root)
         series = next((model.home(root, name) for words in drive.CHARACTER_SERIES for name in names if any(w in name for w in words)), '')
     if series:
-        contributions.keep_general(root, owner, sid, series, row.get('title', ''), said, state['offset'])
+        contributions.keep_general(root, owner, sid, series, row.get('title', ''), said, state['offset'], kept, len(talk) - len(kept))
     memory = store.get(key(owner), {})
     memory.setdefault('states', {})[sid] = state
-    memory['whole'] = sorted({*memory.get('whole', []), sid})
+    memory['whole'] = {**wholes(memory), sid: IMPORT}
     waits = [label.split('/', 1)[1] for label in ask if choices.get(tuple(label.split('/', 1)))]
     if waits:
         memory.setdefault('notes', {})[sid] = waits[:4]
@@ -297,6 +374,8 @@ def adopt(root, owner, row, catalog, store, stop=lambda: False):
     taken = {item['text'][:90] for item in said} if series else set()
     return dict(session=sid, title=row.get('title', ''), series=series, roles=[(role, count(role)) for role in link],
                 general=len(taken), waits=waits, loose=sum(item['text'] not in taken for item in state['loose']),
+                dialogue={name: sum(note['state'] == name for note in kept) for name in STATES} if series else {},
+                left_out=len(talk) - len(kept),
                 elsewhere=sorted(label for label in ask if not choices.get(tuple(label.split('/', 1)))))
 
 

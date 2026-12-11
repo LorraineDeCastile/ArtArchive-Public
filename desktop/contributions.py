@@ -14,6 +14,7 @@ from desktop.cloud import SUPABASE,require_ok
 SCHEMA='artarchive-contributions/1'
 DISMISSED='artarchive-contributions-dismissed/1'
 IMPORTED='artarchive-contributions-imported/1'
+DIALOGUE_TEXT=3000              # characters kept of one reply of the AI
 GENERAL='系列通用'                 # where her words about a whole series are filed: no character's folder has this name
 
 def packed(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
@@ -59,26 +60,38 @@ def dismiss(root,owner,sid,role):
     immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
     return doc
 
-def keep_general(root,owner,sid,series,title,statements,offset):
-    """A session the owner imported by its ID: her own words in it that are about the series as a whole.
-    Kept beside the session links, so every computer reads them though only one holds the original."""
+def keep_general(root,owner,sid,series,title,statements,offset,dialogue=(),left_out=0):
+    """A session the owner imported by its ID, as the style library reads it: her own words about the series as
+    a whole, and what the AI said about the art with her answer to it (dialogue). The creation record never
+    reads this; it is learning material. Kept on the Drive, in a folder of its own beside the session links,
+    so every computer reads it though only one holds the original."""
     if sources.identifiers(sid)!=[sid.lower()]:raise ValueError('会话 ID 无效')
-    doc=dict(schema=IMPORTED,owner=owner_key(owner),session=sid.lower(),series=series,title=title[:200],offset=offset,
-             statements=[dict(id=s['id'],text=s['text'][:2000],time=s.get('time','')[:40]) for s in statements[:4000]])
+    doc=dict(schema=IMPORTED,owner=owner_key(owner),session=sid.lower(),series=series,title=title[:200],offset=offset,form=2,
+             statements=[dict(id=s['id'],text=s['text'][:2000],time=s.get('time','')[:40]) for s in statements[:4000]],
+             dialogue=[dict(id=d['id'],time=d.get('time','')[:40],role=d.get('role','')[:200],text=d['text'][:DIALOGUE_TEXT],
+                            state=d['state'],reply=d.get('reply','')[:400]) for d in dialogue],left_out=left_out)
     data=packed(doc)
-    immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
+    immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),'imported',sha256(data).hexdigest()+'.json'],data)
     return doc
 
+def imported_names(root,owner):
+    """The file names of the imported records, without opening them: they change when something was imported."""
+    folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),'imported'],reading=True)
+    return sorted(p.name for p in folder.glob('*.json')) if folder.is_dir() and not sources.linked(folder) else []
+
 def imported(root,owner):
-    """{session: its imported record}; of several records for one session, the one that read furthest."""
-    folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True);found={}
-    if not folder.is_dir():return found
-    for path in folder.glob('*.json'):
-        if sources.linked(path):continue
-        doc=read_json(path)
-        if doc.get('schema')!=IMPORTED or doc.get('owner')!=owner_key(owner) or sources.identifiers(str(doc.get('session','')))!=[doc['session']]:continue
-        if not isinstance(doc.get('statements'),list):continue
-        if doc['session'] not in found or doc.get('offset',0)>found[doc['session']].get('offset',0):found[doc['session']]=doc
+    """{session: its imported record}. Of several records for one session the newest form counts, then the one
+    that read furthest. Version 0.6.4 kept them among the session links, without the dialogue."""
+    base=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True);found={}
+    for folder in (base,base/'imported'):
+        if not folder.is_dir() or sources.linked(folder):continue
+        for path in folder.glob('*.json'):
+            if sources.linked(path) or path.stat().st_size>8*1024**2:continue
+            doc=read_json(path)
+            if doc.get('schema')!=IMPORTED or doc.get('owner')!=owner_key(owner) or sources.identifiers(str(doc.get('session','')))!=[doc['session']]:continue
+            if not isinstance(doc.get('statements'),list):continue
+            rank=lambda d:(d.get('form',1),d.get('offset',0))
+            if doc['session'] not in found or rank(doc)>rank(found[doc['session']]):found[doc['session']]=doc
     return found
 
 def _index(root,owner):
@@ -244,7 +257,7 @@ def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False,r
             key='contribution-source-'+sha256((owner+'|'+role+'|'+str(path)).encode()).hexdigest()
             cache=store.get(key,{})
             stat=Path(path).stat()
-            if cache.get('size')==stat.st_size and cache.get('stamp')==stat.st_mtime_ns:
+            if cache.get('format')==sources.FORMAT and cache.get('size')==stat.st_size and cache.get('stamp')==stat.st_mtime_ns:
                 data=cache
             else:
                 data=sources.scan(path,sid,person,catalog,cache,stop)
@@ -256,7 +269,7 @@ def process(root,owner,role,source_rows,assets,catalog,store,stop=lambda:False,r
     # What this check depends on, known from the index without opening the work: the sessions as read, and
     # which file is the current work with its size and time. Only a change of these has the work read again.
     listed=current_file(assets,role,light)[1]
-    stamp=analysis.digest(packed([CHECK,source_states,listed,sorted(source_rows)]))
+    stamp=analysis.digest(packed([CHECK,sources.FORMAT,source_states,listed,sorted(source_rows)]))
     # Each computer answers for what it can read itself. Comparing with another computer's document, which
     # was read from other sessions, made two computers rewrite the record in turns without end.
     stored=versions(root,role,owner)

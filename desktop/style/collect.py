@@ -243,6 +243,9 @@ def refresh(root, owner, series):
     absorb(root, series)
     rows, verified, skipped = entries(root, owner, series)
     vouch(root, series, rows)
+    if owner:
+        from desktop.style import material
+        material.refresh(root, owner, series)        # what the AI said in the sessions she imported, sorted by her answer
     doc = feedback.organize(series, rows, verified, rules.confirmed(root, series))
     feedback.save(root, series, doc)
     return doc, skipped

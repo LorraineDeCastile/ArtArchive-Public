@@ -234,6 +234,23 @@ def brief(args):
         out(f'\n## 这个角色历史上有效的修改')
         for e in mine:
             out(f"- {e['time']} 「{e['text']}」")
+    learned = doc.get('material') or {}
+    here = lambda key: [m for m in learned.get(key, []) if not m.get('role') or not args.role or same_role(m['role'], args.role)][-12:]
+    short = lambda text: ' '.join(text.split())[:300]
+    if here('confirmed'):
+        out('\n## 她认可过的分析与方案（AI 提出，她在对话中明确认可；可以作为依据）')
+        for m in here('confirmed'):
+            out(f"- {short(m['text'])}" + (f"（她的回答：「{m['reply']}」）" if m.get('reply') else ''))
+    if here('knowledge'):
+        out('\n## 专业知识与方法（来自她与 AI 的对话，用来提高专业判断；不是她的审美偏好，与她的规范或当前要求冲突时以她为准）')
+        for m in here('knowledge'):
+            out(f"- {short(m['text'])}")
+    if here('rejected'):
+        out('\n## 她否定过的方案（不要再提出同样的做法）')
+        for m in here('rejected'):
+            out(f"- {short(m['text'])}" + (f"（她的回答：「{m['reply']}」）" if m.get('reply') else ''))
+    if learned.get('unverified'):
+        out(f"\n另有 {learned['unverified']} 条 AI 提出、她没有回应的建议没有列出：它们不是规范，也不是她的偏好。")
     shown = [w for w in doc['exemplars'] if not args.role or same_role(w['role'], args.role)] or doc['exemplars']
     if shown:
         out('\n## 代表作品' + ('' if doc['exemplars'][0].get('chosen_by_owner') else '（本人尚未指定，以下是各角色的定稿）'))
