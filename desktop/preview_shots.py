@@ -127,6 +127,32 @@ def main(out):
     shot('14-储存位置', '储存位置：这台电脑上的统一文件夹、各部分占用，以及打开目录、更换磁盘、安全清理缓存', desk.storage_panel)
     desk.storage_panel.destroy()
     pump(.5)
+    # Importing an earlier session by a piece of its title: a made-up Codex session under a home of its own.
+    from unittest import mock
+    from desktop import contribution_dialog
+    session = '5e551017-0000-4000-8000-000000000001'
+    said = ('这个系列统一用电影感的写实光影，不要卡通化', '武松的眼神要更凶狠，五官再立体一些，按我的要求修改',
+            '披风的边缘再破损一点，保留虎皮的纹理走向', '以后所有角色的皮肤都要保留风霜和皱纹，不要磨皮',
+            '接着做林冲，盔甲按我的要求调整，保留磨损的质感', '枪缨改成暗红色，枪杆的走向保持不变')
+    codex = preview.base() / 'shot-home' / '.codex'
+    (codex / 'sessions').mkdir(parents=True, exist_ok=True)
+    events = [dict(type='session_meta', payload=dict(id=session))] + [
+        dict(type='response_item', timestamp=f'2026-10-01T08:{n:02d}:00Z',
+             payload=dict(type='message', role='user', content=[dict(type='input_text', text=text)])) for n, text in enumerate(said)]
+    (codex / 'sessions' / f'rollout-2026-10-01T08-00-00-{session}.jsonl').write_text(
+        '\n'.join(json.dumps(e, ensure_ascii=False) for e in events) + '\n', encoding='utf-8')
+    (codex / 'session_index.jsonl').write_text(
+        json.dumps(dict(id=session, thread_name='分析图片美术优缺点', updated_at='2026-10-01T09:00:00Z'), ensure_ascii=False) + '\n', encoding='utf-8')
+    with mock.patch.object(Path, 'home', return_value=codex.parent):
+        window = contribution_dialog.import_dialog(desk)
+        window.geometry('720x520+220+120')
+        window.words.set('分析图片')
+        pump(.6)
+        window.search()
+        pump(4)
+        shot('16-导入历史会话', '导入历史创作会话：输入会话 ID 或标题的一部分，自动找出各角色的专属经验和系列通用要求（合成样例）', window)
+        window.destroy()
+        pump(.5)
     desk.show('detail', 'depth')
     pump(1.5)
     shot('12-详细资料-九个维度', '详细资料页：九个维度、全部历史意见与规范文字（二级页面）')

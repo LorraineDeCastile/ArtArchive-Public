@@ -86,7 +86,7 @@ class LibraryDesk(ArtistDesk):
     def make_panels(self):
         bar=tk.Frame(self.frame,bg=theme.p.panel,padx=9,pady=5);bar.pack(fill='x')
         actions=[('授权引用图片目录…',self.authorize),
-                ('导入创作文件…',self.app.upload),('Google Drive PSD 导入…',self.app.google_import),
+                ('导入创作文件…',self.app.upload),('导入历史创作会话…',self.import_session),('Google Drive PSD 导入…',self.app.google_import),
                 ('Google Drive 单角色委托…',self.app.commission_import),
                 ('刷新挂载目录',self.start_index),('同步云端索引',self.sync),('导出创作报告…',self.report),
                 ('高级设置',lambda:self.app.go('导入与设置'))]
@@ -729,6 +729,10 @@ class LibraryDesk(ArtistDesk):
     def organize(self):
         from desktop.contribution_dialog import confirm_dialog
         confirm_dialog(self)
+
+    def import_session(self):
+        from desktop.contribution_dialog import import_dialog
+        import_dialog(self)
 
     def manual_sessions(self):
         from desktop.contribution_dialog import session_dialog

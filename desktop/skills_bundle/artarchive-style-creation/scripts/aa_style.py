@@ -168,7 +168,7 @@ def applies(doc, role):
 
 def same_role(a, b):
     strip = lambda r: r.replace('\\', '/').split('/')[-1].lstrip('0123456789 ._-')
-    return bool(a and b) and strip(a) == strip(b)
+    return bool(a and b) and (strip(a) == strip(b) or strip(a) == '系列通用')      # said of the whole series: every role's
 
 
 def brief(args):

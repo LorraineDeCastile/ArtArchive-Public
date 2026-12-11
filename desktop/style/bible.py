@@ -108,11 +108,16 @@ def quotes_of(doc):
     return sorted(seen.values(), key=lambda q: (q.get('time') or '', q['message'], q['text']))
 
 
+def general(role):
+    """Filed under the series itself: what the owner said of all its characters (desktop.contributions.GENERAL)."""
+    return role.endswith('/系列通用')
+
+
 def rule_state(quotes, decision):
     adopted = [q for q in quotes if q['adoption'] != 'unverified']
     roles = sorted({q['role'] for q in quotes})
     sessions = {q['session'] for q in quotes}
-    if len(roles) >= 2:
+    if len(roles) >= 2 or any(general(role) for role in roles):
         scope = 'series'
     elif len(quotes) >= 2:
         scope = 'role'
@@ -185,7 +190,7 @@ def _analysis_rules(quotes, decisions, analysis):
                      works=[analysis.get('work_paths', {}).get(w) for w in item['works'] if analysis.get('work_paths', {}).get(w)])
         roles = {q['role'] for q in found}
         if 'scope' not in decision:
-            rule['scope'] = item['scope'] if item['scope'] != 'series' or len(roles) != 1 else 'role'
+            rule['scope'] = item['scope'] if item['scope'] != 'series' or len(roles) != 1 or any(map(general, roles)) else 'role'
         if 'status' not in decision:
             if not found:
                 rule.update(status='review', question=item['needs_owner'] or '这是 Codex 从作品中观察到的特点，没有你的修改意见作依据。要把它作为规范吗？')

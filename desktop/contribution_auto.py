@@ -9,6 +9,10 @@ each role receives from the session is decided by the same rules in contribution
 that cannot be placed (several folders, or another series) waits for the owner. An art request whose role
 cannot be told is kept as it is (loose): filed nowhere, not asked about, and still there when a later rule can
 place it. Nothing is copied, moved or deleted, and no authorship is claimed here.
+
+adopt() is the owner naming one session herself (by its ID or title): every role she made in it is linked,
+whatever the share of other talk and with or without pictures, and what she said about the series as a whole
+is kept for the style library. Still only her own words; the replies of the AI are never read as hers.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -16,11 +20,15 @@ import json
 import re
 from desktop import contributions, contribution_sources as sources, curation, drive, history, library
 from desktop.local import linked
+from desktop.style import feedback, model
 
 FORMAT = 3                      # 3: follows the role being made through the session, part by part
 BUDGET = 300 * 1024**2          # session bytes read per check, so the first run never blocks for long
 LOOSE = 60                      # unplaced art requests remembered per session; the originals stay whole either way
 FILING = re.compile('文件夹|目录|云端|归档|备份|角色编号|手绘记录|创作记录')
+# Said of every character at once: such a request is about the series even while one role is in hand.
+WIDE = re.compile('所有角色|每个角色|全部角色|各个角色|所有人物|整个系列|这个系列|全系列|整套|系列(?:的)?(?:风格|画风|方向|标准|规范|调性)'
+                  '|(?:以后|今后|之后|后面)(?:的)?(?:角色|人物|都|所有|每)')
 
 
 def key(owner):
@@ -52,12 +60,22 @@ def _tail(path, offset):
         return sha256(f.read(min(offset, 1024))).hexdigest()
 
 
-def read(path, sid, catalog, cached=None, stop=lambda: False):
+def about_series(text):
+    """Whether a request with no single role to go to states something about the art: it names what a picture is
+    made of and decides or judges it. A plain question or a request to analyse settles nothing and is left out."""
+    if len(text) < 6 or sources.GENERIC.fullmatch(text) or sources.REFERENCE.search(text) and not sources.SELF.search(text):
+        return False
+    return bool((feedback.DECISION.search(text) or WIDE.search(text))
+                and (curation.VISUAL.search(text) or any(feedback.classify(clause) for clause in feedback.clauses(text))))
+
+
+def read(path, sid, catalog, cached=None, stop=lambda: False, general=None):
     """Follow the role being made through the owner's requests. Continues where the last read stopped.
 
     names: requests that name a role as the one being made; shown: roles whose part carries a picture;
     first / picture: a role's first such request and the newest picture of its part, for the owner's eyes;
     loose: art requests made while no single role was in hand, kept where they are.
+    general: a list to receive, in full, what she said about the series as a whole (see about_series).
     """
     path = Path(path)
     if any(linked(p) for p in (path, *path.parents)):
@@ -69,6 +87,7 @@ def read(path, sid, catalog, cached=None, stop=lambda: False):
     kept = cached if resume else {}
     names, shown, first, picture = (dict(kept.get(key, {})) for key in ('names', 'shown', 'first', 'picture'))
     noise = kept.get('noise', 0)
+    parts = dict(kept.get('parts', {}))              # requests made while each role was in hand
     loose = list(kept.get('loose', []))
     current = kept.get('current')
     offset = kept.get('offset', 0)
@@ -97,7 +116,8 @@ def read(path, sid, catalog, cached=None, stop=lambda: False):
                 break                           # a line still being written is read next time
             offset = source.tell()
             try:
-                speaker, texts, refs = history.parts(json.loads(line))
+                event = json.loads(line)
+                speaker, texts, refs = history.parts(event)
             except (ValueError, UnicodeError):
                 continue
             if speaker not in ('user', 'generated'):
@@ -135,6 +155,13 @@ def read(path, sid, catalog, cached=None, stop=lambda: False):
                     if current and now in making:
                         names[current] = names.get(current, 0) + 1
                         first.setdefault(current, ' '.join(text.split())[:90])
+                if current and not sources.GENERIC.fullmatch(text):
+                    parts[current] = parts.get(current, 0) + 1
+                if general is not None and (not current or WIDE.search(text)) and about_series(text):
+                    when = str(event.get('timestamp') or '')
+                    words = ' '.join(text.split())
+                    if not any(item['text'] == words for item in general):
+                        general.append(dict(id=sha256((sid + '|' + when + '|' + words).encode()).hexdigest(), text=words, time=when))
                 if not current and (named or seen or curation.VISUAL.search(text)) and len(loose) < LOOSE:
                     # Art, but whose it is cannot be told (no role named, or several at once): kept, not guessed.
                     loose.append(dict(offset=position, text=' '.join(text.split())[:90], picture=bool(seen),
@@ -143,19 +170,20 @@ def read(path, sid, catalog, cached=None, stop=lambda: False):
                 shown[current] = True           # the newest picture of a role's part stands for it when she is asked
                 picture[current] = seen
     return dict(format=FORMAT, offset=offset, tail=_tail(path, offset), size=before.st_size, stamp=before.st_mtime_ns,
-                names=names, shown=shown, first=first, picture=picture, noise=noise, current=current,
+                names=names, shown=shown, first=first, picture=picture, noise=noise, current=current, parts=parts,
                 loose=loose)
 
 
-def decide(state, allowed):
+def decide(state, allowed, whole=False):
     """(role folders to link, roles that need the owner) for one session. A role counts when the owner's
-    requests made it and its part carries a picture; a session of mostly software talk counts for nothing."""
+    requests made it and its part carries a picture; a session of mostly software talk counts for nothing.
+    whole: she named this session herself, so every role she made in it counts."""
     names = state['names']
-    if not names or state['noise'] > sum(names.values()):
+    if not names or not whole and state['noise'] > sum(names.values()):
         return [], []
     link, ask = [], []
     for label in sorted(names, key=names.get, reverse=True):
-        if state['shown'].get(label):
+        if whole or state['shown'].get(label):
             role = allowed.get(tuple(label.split('/', 1)))
             link.append(role) if role else ask.append(label)
     return link, ask
@@ -176,6 +204,7 @@ def run(root, owner, rows, catalog, store, stop=lambda: False, budget=BUDGET):
         ignored = {}                                 # an unreleased build kept a plain list here
     notes = {}
     states = memory.get('states', {})
+    whole = set(memory.get('whole', []))             # sessions she imported herself
     made = []
     for row in rows:                                  # newest first, as discover() returns them
         sid = row['id']
@@ -201,18 +230,74 @@ def run(root, owner, rows, catalog, store, stop=lambda: False, budget=BUDGET):
             continue
         if state.get('format') != FORMAT:
             continue
-        link, ask = decide(state, allowed)
+        link, ask = decide(state, allowed, sid in whole)
         for role in link:
             if (sid, role) not in pairs and (sid, role) not in refused:
-                contributions.link(root, owner, sid, role, title=row.get('title', ''), auto=True)
+                contributions.link(root, owner, sid, role, title=row.get('title', ''), auto=sid not in whole)
                 made.append((sid, role))
                 pairs.add((sid, role))
         open_names = [label.split('/', 1)[1] for label in ask if label not in ignored.get(sid, [])
                       and not any((sid, role) in pairs for role in choices.get(tuple(label.split('/', 1)), []))]
         if open_names:
             notes[sid] = open_names[:4]
-    store.set(key(owner), dict(states=states, notes=notes, ignored=ignored))
+    store.set(key(owner), dict(states=states, notes=notes, ignored=ignored, whole=sorted(whole)))
     return made
+
+
+def find(rows, words):
+    """The sessions she means: by the IDs in what she typed, or else by a piece of the title."""
+    ids = sources.identifiers(words)
+    if ids:
+        return [row for row in rows if row['id'] in ids]
+    wanted = ''.join(words.split()).casefold()
+    title = lambda row: ''.join(str(row.get('title', '')).split()).casefold()
+    exact = [row for row in rows if wanted and wanted in title(row)]
+    if exact or len(wanted) < 4:
+        return exact
+    # No title holds these very characters. She may write the title in traditional characters while Codex kept
+    # it in simplified ones, or the other way round: titles sharing at least half of them, in order, are offered.
+    from difflib import SequenceMatcher
+    share = lambda row: sum(block.size for block in SequenceMatcher(None, wanted, title(row), autojunk=False).get_matching_blocks())
+    close = sorted(((share(row), n) for n, row in enumerate(rows)), reverse=True)
+    return [rows[n] for score, n in close if score * 2 >= len(wanted)][:8]
+
+
+def adopt(root, owner, row, catalog, store, stop=lambda: False):
+    """Take in one session the owner named herself. It is read whole, on the computer that holds the original:
+    every role of her character series that she made in it is linked as her own choice, and what she said about
+    the series as a whole is kept for the style library. Roles need not be chosen; only one with several
+    folders, or of another series, waits for her. Returns what was found, for her to read."""
+    sid = row['id']
+    local = [p for p in row.get('paths', []) if root not in Path(p).parents]
+    if not local:
+        raise ValueError('这个会话的原件不在这台电脑上。请在产生它的那台电脑上导入。')
+    said = []
+    state = read(Path(local[0]), sid, catalog, None, stop, general=said)
+    allowed, choices = targets(root, catalog), folders(root, catalog)
+    link, ask = decide(state, allowed, whole=True)
+    pairs = {(doc['session'], doc['role']) for doc in contributions.links(root, owner) if not doc.get('auto')}
+    for role in link:
+        if (sid, role) not in pairs:                 # her own choice: it also overrides a link she once took back
+            contributions.link(root, owner, sid, role, title=row.get('title', ''))
+    # The library her words about the series go to: the one of the roles made here, else her character series'.
+    series = next((model.home(root, role.split('/')[0]) for role in link), None)
+    if series is None:
+        names = model.all_series(root)
+        series = next((model.home(root, name) for words in drive.CHARACTER_SERIES for name in names if any(w in name for w in words)), '')
+    if series:
+        contributions.keep_general(root, owner, sid, series, row.get('title', ''), said, state['offset'])
+    memory = store.get(key(owner), {})
+    memory.setdefault('states', {})[sid] = state
+    memory['whole'] = sorted({*memory.get('whole', []), sid})
+    waits = [label.split('/', 1)[1] for label in ask if choices.get(tuple(label.split('/', 1)))]
+    if waits:
+        memory.setdefault('notes', {})[sid] = waits[:4]
+    store.set(key(owner), memory)
+    count = lambda role: next((n for label, n in state['parts'].items() if allowed.get(tuple(label.split('/', 1))) == role), 0)
+    taken = {item['text'][:90] for item in said} if series else set()
+    return dict(session=sid, title=row.get('title', ''), series=series, roles=[(role, count(role)) for role in link],
+                general=len(taken), waits=waits, loose=sum(item['text'] not in taken for item in state['loose']),
+                elsewhere=sorted(label for label in ask if not choices.get(tuple(label.split('/', 1)))))
 
 
 def unplaced(store, owner):

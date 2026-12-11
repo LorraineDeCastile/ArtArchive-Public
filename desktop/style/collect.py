@@ -1,6 +1,7 @@
 """Feed the owner's archived revision comments into the style library.
 
-Source: the 人工设计贡献 record of every role in the series (written by desktop.contributions from the linked
+Sources: what she said about the series as a whole in a session she imported herself (contributions.imported;
+her own words, confirmed once by that import), and the 人工设计贡献 record of every role in the series (written by desktop.contributions from the linked
 Codex sessions; what each computer read from the sessions it holds, added up). Those documents hold only the
 owner's own messages; AI replies were never stored as instructions, so no AI output can reach the style
 library through this path. A comment counts as verified
@@ -15,6 +16,8 @@ from desktop.style import bible, feedback, model, rules, storage
 
 MERGED = 'merged.json'
 MERGED_SCHEMA = 'artarchive.style.merged/1'
+VOUCHED = 'imported.json'
+VOUCHED_SCHEMA = 'artarchive.style.imported/1'
 
 
 def entries(root, owner, series):
@@ -55,7 +58,46 @@ def entries(root, owner, series):
     for role, message in creation.sessions(root, series):       # said in a skill session, not yet in the archive
         if (role, plain(message['text'])) not in known:
             rows.append((role, message))
+    for role, message in general(root, owner, series) if owner else ():
+        if (role, plain(message['text'])) not in known:
+            known.add((role, plain(message['text'])))
+            rows.append((role, message))
     return rows, verified, skipped
+
+
+def general(root, owner, series):
+    """(role, message) rows of what the owner said about the whole series in the sessions she imported.
+    They are filed under the series itself, not under a character."""
+    rows = []
+    for sid, doc in sorted(contributions.imported(root, owner).items()):
+        if doc.get('series') not in model.family(root, series):
+            continue
+        for item in doc['statements']:
+            text = ' '.join(str(item.get('text', '')).split())[:2000] if isinstance(item, dict) else ''
+            if text and re.fullmatch('[0-9a-f]{64}', str(item.get('id', ''))):
+                rows.append((series + '/' + contributions.GENERAL,
+                             dict(id=item['id'], speaker='user', text=text, session=sid, line=None, time=str(item.get('time', ''))[:40],
+                                  personal=False, pictures=False, comparison='', before='', after='')))
+    return rows
+
+
+def vouch(root, series, rows):
+    """Importing a session by its ID is the owner saying that her words about the series in it are her
+    direction: each is confirmed once. One she later withdraws on its detail page stays withdrawn."""
+    ids = {message['id'] for role, message in rows if role.endswith('/' + contributions.GENERAL)}
+    if not ids:
+        return 0
+    base = model.library(root, series)
+    data = storage.read_document(root, [*base, VOUCHED])
+    doc = json.loads(data) if data is not None else {}
+    seen = set(doc.get('messages', [])) if doc.get('schema') == VOUCHED_SCHEMA and doc.get('series') == series else set()
+    fresh = ids - seen
+    if fresh:
+        rules.keep_confirmed(root, series, rules.confirmed(root, series) | fresh)
+        blob = json.dumps(dict(schema=VOUCHED_SCHEMA, series=series, messages=sorted(seen | fresh)), ensure_ascii=False, indent=1,
+                          sort_keys=True).encode('utf-8')
+        storage.replace_current(root, [*base, VOUCHED], blob, lambda b: [*base, 'versions', 'imported', storage.digest(b) + '.json'])
+    return len(fresh)
 
 
 def latest_any(root, role):
@@ -200,6 +242,7 @@ def refresh(root, owner, series):
     model.ensure_library(root, series)
     absorb(root, series)
     rows, verified, skipped = entries(root, owner, series)
+    vouch(root, series, rows)
     doc = feedback.organize(series, rows, verified, rules.confirmed(root, series))
     feedback.save(root, series, doc)
     return doc, skipped

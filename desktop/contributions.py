@@ -13,6 +13,8 @@ from desktop.cloud import SUPABASE,require_ok
 
 SCHEMA='artarchive-contributions/1'
 DISMISSED='artarchive-contributions-dismissed/1'
+IMPORTED='artarchive-contributions-imported/1'
+GENERAL='系列通用'                 # where her words about a whole series are filed: no character's folder has this name
 
 def packed(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
 def owner_key(owner):return sha256(owner.encode()).hexdigest()[:20]
@@ -56,6 +58,28 @@ def dismiss(root,owner,sid,role):
     data=packed(doc)
     immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
     return doc
+
+def keep_general(root,owner,sid,series,title,statements,offset):
+    """A session the owner imported by its ID: her own words in it that are about the series as a whole.
+    Kept beside the session links, so every computer reads them though only one holds the original."""
+    if sources.identifiers(sid)!=[sid.lower()]:raise ValueError('会话 ID 无效')
+    doc=dict(schema=IMPORTED,owner=owner_key(owner),session=sid.lower(),series=series,title=title[:200],offset=offset,
+             statements=[dict(id=s['id'],text=s['text'][:2000],time=s.get('time','')[:40]) for s in statements[:4000]])
+    data=packed(doc)
+    immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
+    return doc
+
+def imported(root,owner):
+    """{session: its imported record}; of several records for one session, the one that read furthest."""
+    folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True);found={}
+    if not folder.is_dir():return found
+    for path in folder.glob('*.json'):
+        if sources.linked(path):continue
+        doc=read_json(path)
+        if doc.get('schema')!=IMPORTED or doc.get('owner')!=owner_key(owner) or sources.identifiers(str(doc.get('session','')))!=[doc['session']]:continue
+        if not isinstance(doc.get('statements'),list):continue
+        if doc['session'] not in found or doc.get('offset',0)>found[doc['session']].get('offset',0):found[doc['session']]=doc
+    return found
 
 def _index(root,owner):
     folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True)

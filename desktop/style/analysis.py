@@ -173,7 +173,7 @@ def make_pack(root, series, doc, works, chapters, catalog, now=None):
         paths[f'w{n:02d}'] = work['path']
         listed.append(dict(id=f'w{n:02d}', file=name, role=role, title=work['path'].split('/')[-1].rsplit('.', 1)[0],
                            chosen_by_owner=not work.get('suggested')))
-    roles = sorted({c['role'] for c in comments} | {w['role'] for w in listed if w['role']})
+    roles = sorted({c['role'] for c in comments if c['role'] != '系列通用'} | {w['role'] for w in listed if w['role']})
     def put(name, value):
         data = value.encode('utf-8') if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1).encode('utf-8')
         storage.write_once(root, [*base, *name.split('/')], data)

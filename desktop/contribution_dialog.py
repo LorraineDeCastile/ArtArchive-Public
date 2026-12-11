@@ -1,6 +1,7 @@
 """The owner's part in linking sessions to roles.
 
 Everyday: confirm_dialog, a short list of art sessions whose role the background check could not tell.
+Importing an earlier session by its ID or title: import_dialog; roles and series-wide words are found for her.
 Advanced settings only: session_dialog, the full list for linking by hand.
 """
 from io import BytesIO
@@ -100,6 +101,80 @@ def confirm_dialog(desk):
                 ttk.Button(row,text='归入 '+role.split('/')[-1],command=lambda f=frame,c=card,r=role:done(f,c,r)).pack(side='left',padx=(0,6))
             ttk.Button(row,text='不用归档',command=lambda f=frame,c=card:done(f,c)).pack(side='right')
     app.run('读取待确认的会话…',load,show)
+
+
+def import_report(found):
+    """What an import found, in the owner's words: roles, what was said of the whole series, what waits."""
+    name=lambda role:library.role_folder(role.split('/')[-1])[0] or role.split('/')[-1]
+    lines=['已导入「'+shown_title(dict(id=found['session'],title=found['title']))+'」。']
+    if found['roles']:
+        lines.append('角色专属：'+'、'.join(f'{name(role)}（{count}段要求）' for role,count in found['roles'])
+                     +'。\n已归入各自的创作记录，正在后台整理并与定稿核对。')
+    else:lines.append('没有读到针对某个已建档角色的创作要求。')
+    if found['general']:
+        lines.append(f"系列通用：{found['general']}条，已进入「{found['series']}」风格库。\n它们是你对整个系列说的话，作为你确认过的经验；可以在风格库里逐条撤回。")
+    else:lines.append('没有读到针对整个系列的要求。')
+    if found['waits']:lines.append('需要你点一下：'+'、'.join(found['waits'])+'有多个目录或属于其他系列，已放进「待确认会话」。')
+    if found['elsewhere']:lines.append('还没有建档、暂时无处归入：'+'、'.join(label.split('/',1)[1] for label in found['elsewhere'])+'。')
+    if found['loose']:lines.append(f"另有{found['loose']}段看不出属于哪个角色的内容原样保留，不需要处理。")
+    lines.append('只读取了你自己的话；AI 的回复不会被当成你的经验。\n会话原件没有被复制、移动或修改。')
+    return '\n\n'.join(lines)
+
+
+def import_dialog(desk):
+    """Take in an earlier session by its ID or a piece of its title. One field and one button: the roles made in
+    it and what she said about the series as a whole are found for her."""
+    app=desk.app
+    if app.busy:return
+    root=drive.locate()
+    if not root:
+        messagebox.showinfo('导入历史创作会话','请先挂载原有 pCloud Drive。',parent=app.root);return
+    owner=app.cloud.session['owner']
+    win=tk.Toplevel(app.root);win.title('导入历史创作会话');win.geometry('720x520');win.transient(app.root);win.configure(bg=theme.p.bg)
+    tk.Label(win,bg=theme.p.bg,fg=theme.p.text,anchor='w',justify='left',wraplength=680,padx=14,pady=10,
+             text='粘贴 Codex 会话 ID，或输入会话标题的一部分（例如：分析图片美术优缺点）。\n'
+                  '程序会自己找出里面每个角色的专属经验和整个系列的通用要求，不需要逐个指定角色。\n'
+                  '会话原件只保存在产生它的那台电脑上，所以要在那台电脑上导入；导入的结果各台电脑都能看到。').pack(fill='x')
+    bar=tk.Frame(win,bg=theme.p.bg,padx=14);bar.pack(fill='x')
+    words=tk.StringVar()
+    entry=tk.Entry(bar,textvariable=words,bg=theme.p.field,fg=theme.p.text,insertbackground=theme.p.text,bd=0,font=('Microsoft YaHei UI',11))
+    entry.pack(side='left',fill='x',expand=True,ipady=6);entry.focus_set()
+    go=ttk.Button(bar,text='导入');go.pack(side='left',padx=(8,0))
+    picks=tk.Frame(win,bg=theme.p.bg,padx=14);picks.pack(fill='x',pady=(8,0))
+    result=tk.Label(win,bg=theme.p.bg,fg=theme.p.text,anchor='nw',justify='left',wraplength=680,padx=14,pady=12,text='')
+    result.pack(fill='both',expand=True)
+    def clear():
+        for child in picks.winfo_children():child.destroy()
+    def take(row):
+        clear();result.configure(text='正在读取「'+shown_title(row)+'」…')
+        def done(found):
+            if not win.winfo_exists():return
+            result.configure(text=import_report(found))
+            app.contributions.request();app.status.set('历史会话已导入 · 正在后台整理')
+        def failed(error):
+            if win.winfo_exists():result.configure(text='没有导入：'+str(error))
+        def work():
+            try:return contribution_auto.adopt(root,owner,row,history.Catalog(app.snapshot),app.store)
+            except (OSError,ValueError) as error:return error
+        app.run('导入历史创作会话…',work,lambda found:failed(found) if isinstance(found,Exception) else done(found))
+    def chosen(rows):
+        if not win.winfo_exists():return
+        clear()
+        if not rows:
+            result.configure(text='这台电脑上没有找到这个会话。\n会话原件只保存在产生它的那台电脑上：请在那台电脑上打开 ArtArchive 再导入；'
+                                  '也可以换成会话 ID 或标题里的另一个词再试。');return
+        if len(rows)==1:take(rows[0]);return
+        result.configure(text=f'找到 {len(rows)} 个会话，请点要导入的那一个：')
+        for row in rows[:8]:
+            ttk.Button(picks,text=shown_title(row)[:46]+'　'+row['date'][:10],command=lambda r=row:take(r)).pack(anchor='w',pady=2)
+    def search(*_):
+        if not words.get().strip() or app.busy:return
+        text=words.get()
+        app.run('查找会话…',lambda:contribution_auto.find(
+            sources.discover(root,app.store.get('contribution-extra-sources-'+contributions.owner_key(owner),[])),text),chosen)
+    go.configure(command=search);entry.bind('<Return>',search)
+    win.words=words;win.search=search
+    return win
 
 
 def session_dialog(desk):

@@ -347,6 +347,96 @@ class AutomaticLinks(Sessions,unittest.TestCase):
         doc,_=contributions.process(self.root,'owner',role,{SID:row['paths']},[],self.catalog,MemoryStore())
         self.assertEqual([r['instruction'] for r in doc['records']],['武松的披风请按我的标注调整，保留虎皮纹理'])
 
+class ImportedSession(Sessions,unittest.TestCase):
+    """A session the owner names by its ID or title is taken in whole: the roles made in it and what she said of the
+    whole series are found for her, from her own words only."""
+    def setUp(self):
+        super().setUp()
+        self.row=self.session(SID,[
+            message('ArtArchive 软件的登录页面打不开'),message('整理一下项目排期表格'),message('ArtArchive 的 API 权限怎么设置'),
+            message('ArtArchive 软件的封面显示不对'),message('ArtArchive 软件再检查一次'),
+            message('分析一下这张图片的美术优缺点',image()),
+            message('建议所有角色都改成卡通渲染，统一加上金色粒子特效，不要保留皱纹',role='assistant'),
+            message('这个系列统一用电影感的写实光影，不要卡通化',stamp='2026-10-01T08:00:00Z'),
+            message('武松的眼神要更凶狠，五官再立体一些，按我的要求修改',stamp='2026-10-01T08:10:00Z'),
+            message('披风的边缘再破损一点，保留虎皮的纹理走向',stamp='2026-10-01T08:20:00Z'),
+            message('以后所有角色的皮肤都要保留风霜和皱纹，不要磨皮',stamp='2026-10-01T08:30:00Z'),
+            message('接着做蔡文姬，衣袖按我的要求调整，保留飘动的走向',stamp='2026-10-01T08:40:00Z'),
+            message('好的')])
+        self.row['title']='分析图片美术优缺点'
+        self.general=['这个系列统一用电影感的写实光影，不要卡通化','以后所有角色的皮肤都要保留风霜和皱纹，不要磨皮']
+
+    def test_roles_and_series_wide_words_are_found_without_her_choosing_anything(self):
+        other=self.session(OTHER,[message('武松的披风请按我的标注调整',image())])
+        before=sorted(p.read_bytes() for p in self.local.iterdir())
+        # Left to itself the background check passes this session by: mostly software talk, and no pictures in the parts.
+        self.assertEqual(auto.run(self.root,'owner',[self.row],self.catalog,self.store),[])
+        self.assertEqual([r['id'] for r in auto.find([self.row,other],'  分析图片 ')],[SID],'a piece of the title is enough')
+        self.assertEqual([r['id'] for r in auto.find([self.row,other],'会话是 '+OTHER.upper()+' 这个')],[OTHER],'or its ID')
+        self.assertEqual(auto.find([self.row,other],'没有这个标题'),[])
+        self.assertEqual([r['id'] for r in auto.find([other,self.row],'分析圖片美術優缺點')],[SID],'written in traditional characters')
+        found=auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        self.assertEqual(found['roles'],[(WATER+'/014 武松',3),('三国志/001蔡文姬',1)])
+        self.assertEqual(found['loose'],1,'the request to analyse a picture: kept, counted once, filed nowhere')
+        self.assertEqual((found['general'],found['series'],found['waits'],found['elsewhere']),(2,WATER,[],[]))
+        links=contributions.links(self.root,'owner')
+        self.assertEqual(sorted((d['role'],d.get('auto')) for d in links),[('三国志/001蔡文姬',None),(WATER+'/014 武松',None)],
+                         'linked as her own choice')
+        kept=contributions.imported(self.root,'owner')[SID]
+        self.assertEqual([s['text'] for s in kept['statements']],self.general)
+        self.assertNotIn('金色粒子',json.dumps(kept,ensure_ascii=False),'what the AI proposed is never read as hers')
+        self.assertEqual(sorted(p.read_bytes() for p in self.local.iterdir()),before)      # the original is only read
+        # Her words about each role reach that role's record through the usual path.
+        doc,_=contributions.process(self.root,'owner',WATER+'/014 武松',{SID:self.row['paths']},[],self.catalog,MemoryStore())
+        self.assertEqual([r['instruction'] for r in doc['records']],['武松的眼神要更凶狠，五官再立体一些，按我的要求修改',
+                                                                    '披风的边缘再破损一点，保留虎皮的纹理走向',
+                                                                    '以后所有角色的皮肤都要保留风霜和皱纹，不要磨皮'])
+        # Importing twice adds nothing twice, and a later background check keeps what she chose.
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        self.assertEqual(auto.run(self.root,'owner',[self.row],self.catalog,self.store),[])
+        self.assertEqual(len(contributions.links(self.root,'owner')),2)
+        self.assertEqual(auto.pending(self.store,'owner'),{})
+
+    def test_series_wide_words_become_series_rules_she_can_still_withdraw(self):
+        from desktop.style import bible,brief,collect,rules
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        doc,_=collect.refresh(self.root,'owner',WATER)
+        quotes={q['text']:q for q in bible.quotes_of(doc) if q['role']==WATER+'/'+contributions.GENERAL}
+        self.assertEqual(sorted({q['message'] for q in quotes.values()}),sorted(s['id'] for s in contributions.imported(self.root,'owner')[SID]['statements']))
+        self.assertEqual({q['adoption'] for q in quotes.values()},{'confirmed'},'importing the session is her confirmation of them')
+        book=bible.build(doc)
+        ruled=[r for chapter in book['chapters'] for r in chapter['rules'] if any(bible.general(q['role']) for q in r['quotes'])]
+        self.assertTrue(ruled);self.assertEqual({(r['status'],r['scope']) for r in ruled},{('established','series')})
+        told,_=brief.sync(self.root,WATER)
+        self.assertIn('不要磨皮',json.dumps([e['text'] for e in told['experience']],ensure_ascii=False))
+        self.assertIn('不要磨皮',json.dumps(brief.for_role(told,WATER+'/006 林冲')['rules'],ensure_ascii=False),'a series rule reaches every role')
+        # One she withdraws stays withdrawn, also after the session is imported again.
+        gone=next(q['message'] for text,q in quotes.items() if '电影感' in text)
+        rules.set_confirmed(self.root,WATER,gone,False)
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        doc,_=collect.refresh(self.root,'owner',WATER)
+        state={q['message']:q['adoption'] for q in bible.quotes_of(doc) if bible.general(q['role'])}
+        self.assertEqual(state[gone],'unverified');self.assertEqual(sorted(state.values()).count('confirmed'),len(state)-1)
+
+    def test_only_the_computer_that_holds_the_original_imports_and_every_computer_reads_the_result(self):
+        from desktop.style import collect
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        away=dict(self.row,paths=[str(self.root/'07_Codex与创作会话'/'copy.jsonl')])
+        with self.assertRaisesRegex(ValueError,'不在这台电脑上'):auto.adopt(self.root,'owner',away,self.catalog,MemoryStore())
+        self.assertEqual([m['text'] for _,m in collect.general(self.root,'owner',WATER)],self.general)       # read from the Drive
+        self.assertEqual(collect.general(self.root,'someone else',WATER),[])
+
+    def test_what_she_is_told_names_roles_and_series_and_asks_for_nothing_else(self):
+        from desktop.contribution_dialog import import_report
+        (self.root/'04_角色创作档案'/WATER/'106 林冲').mkdir()                  # two folders: only this one waits for her
+        row=self.session(OTHER,[message('林冲的盔甲按我的要求调整，保留磨损'),message('以后所有角色都要保留手绘笔触，不要抹平')])
+        told=import_report(auto.adopt(self.root,'owner',row,self.catalog,self.store))
+        self.assertIn('没有读到针对某个已建档角色的创作要求',told);self.assertIn('系列通用：1条',told);self.assertIn('林冲有多个目录',told)
+        self.assertEqual(auto.pending(self.store,'owner'),{OTHER:['林冲']})
+        told=import_report(auto.adopt(self.root,'owner',self.row,self.catalog,self.store))
+        self.assertIn('武松（3段要求）、蔡文姬（1段要求）',told);self.assertIn('系列通用：2条',told)
+        self.assertIn('AI 的回复不会被当成你的经验',told);self.assertNotIn(SID,told)
+
 class SeveralComputers(Sessions,unittest.TestCase):
     """A session's original stays on the computer it was held on. Each computer reads what it holds; none
     replaces what another one read, and none writes when nothing of its own has changed."""
