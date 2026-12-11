@@ -464,8 +464,9 @@ class ThreeStageRecord(unittest.TestCase):
         from desktop import file_catalog as fc
         from desktop.library_desk import LibraryDesk
         stages=self.stages
-        self.assertEqual([stages.commercial(*case) for case in (('水浒传108将',False),('三国志',True),('商业约稿',False),('2026委托',False))],
-                         [False,True,True,True])
+        self.assertEqual([stages.commercial(*case) for case in (('水浒传108将',False),('三国志',True),('商业约稿',False),('2026委托',False),
+                                                                ('三国志',False,'001蔡文姬'),('三国志',False,'002貂蝉'))],
+                         [False,True,True,True,True,False])
         contract='三国志/001蔡文姬';base=self.root/'04_角色创作档案'/contract
         for folder in ('1.psd','2.创作记录/01_线稿确认','2.创作记录/02_色稿确认','3.交付物件','4.商业授权档案'):(base/folder).mkdir(parents=True)
         self.picture(base/'2.创作记录'/'01_线稿确认'/'蔡文姬_线稿_v3.png','gray')
@@ -474,6 +475,11 @@ class ThreeStageRecord(unittest.TestCase):
         # A private role has the same folders by the archive's convention; an empty licence folder is only a template.
         (self.home/'4.商业授权档案').mkdir();(self.home/'4.商业授权档案'/'desktop.ini').write_text('[.ShellClassInfo]')
         self.assertEqual((stages.contract(self.root,contract),stages.contract(self.root,self.role)),(True,False))
+        # What she said about a role counts by itself: her real 蔡文姬 has no file in its licence folder.
+        (self.root/'04_角色创作档案'/'三国志群英'/'蔡文姬').mkdir(parents=True);(self.root/'04_角色创作档案'/'三国志群英'/'002貂蝉').mkdir()
+        self.assertEqual([stages.contract(self.root,'三国志群英/'+name) for name in ('蔡文姬','002貂蝉')],[True,False])
+        with self.assertRaisesRegex(ValueError,'商业合同项目'):stages.place(self.root,'三国志群英/蔡文姬','3',self.final)
+        self.assertEqual(list((self.root/'04_角色创作档案'/'三国志群英'/'蔡文姬').iterdir()),[])
         state=lambda:sorted((p.relative_to(base).as_posix(),p.is_dir() or (p.read_bytes(),p.stat().st_mtime_ns)) for p in base.rglob('*'))
         before=state()
         for act in (lambda:stages.place(self.root,contract,'1',self.picture(self.out/'gpt.png','red')),

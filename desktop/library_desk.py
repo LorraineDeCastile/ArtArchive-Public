@@ -661,7 +661,7 @@ class LibraryDesk(ArtistDesk):
         files=self.files.catalog;folder=files.role_path(a.project,a.role)
         licensed=folder and any(stages.present(c.name for c in files.children.get(e.rel,())) for e in files.children.get(folder,())
                                 if e.folder and stages.LICENCE in e.name)
-        return stages.commercial(a.project,licensed)
+        return stages.commercial(a.project,licensed,a.role)
 
     def record_folder(self,a):
         """The creation-record folder the role already has, or None."""

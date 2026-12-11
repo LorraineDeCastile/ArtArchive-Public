@@ -35,6 +35,7 @@ LABELS = {number: label for number, label, _ in STAGES}
 PICTURES = ('.png', '.jpg', '.jpeg', '.webp')
 MAX_COPY = 1024 ** 3
 COMMERCIAL = ('商业', '约稿', '委托')    # a series named like this is commissioned work
+CONTRACTS = ('蔡文姬',)                # roles the owner named herself (2026-12-11:「蔡文姬属于商业合同项目」); she adds by saying so
 LICENCE = '商业授权'                   # 4.商业授权档案 by the archive's convention
 CONTRACT = '商业合同项目沿用现有目录，不使用三阶段创作记录'
 
@@ -44,10 +45,12 @@ def present(names):
     return any(not n.startswith('.') and n.casefold() not in ('desktop.ini', 'thumbs.db') for n in names)
 
 
-def commercial(series, licensed):
+def commercial(series, licensed, name=''):
     """Whether a role is a commercial contract project and not a private creation (the owner's distinction of
-    2026-12-11): its series is named as commissioned work, or its licence folder holds something."""
-    return any(word in series for word in COMMERCIAL) or bool(licensed)
+    2026-12-11): she named it as one, its series is named as commissioned work, or its licence folder holds
+    something. name: the role, or its folder's name. Her real 蔡文姬 has neither sign in its folders (the
+    read-only check of 2026-12-11 counted none), so what she said is kept here as she said it."""
+    return any(word in name for word in CONTRACTS) or any(word in series for word in COMMERCIAL) or bool(licensed)
 
 
 def contract(root, role):
@@ -55,7 +58,7 @@ def contract(root, role):
     base = drive.resolve(root, [drive.ROLES, *role.split('/')], reading=True)
     licensed = any(present(e.name for e in p.iterdir()) for p in base.iterdir()
                    if LICENCE in p.name and p.is_dir() and not linked(p)) if base.is_dir() else False
-    return commercial(role.split('/')[0], licensed)
+    return commercial(role.split('/')[0], licensed, role.split('/')[-1])
 
 
 def folder(root, role):
