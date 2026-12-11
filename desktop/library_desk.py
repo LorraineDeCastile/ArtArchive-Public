@@ -175,20 +175,34 @@ class LibraryDesk(ArtistDesk):
             self.failed.clear()
             self.render()
             self.app.status.set(f'挂载目录已索引 {len(self.disk)} 个文件 · 跳过 {len(issues)} 个读取错误 · 云端状态见右栏')
-            if self.app.online and not self.app.paused and not self.offer_rename():self.start_checks()
+            self.after_sync()
         self.frame.after(80,ready)
+
+    def after_sync(self):
+        """The program is busy for its first seconds (it syncs the index, then reads the archived creation
+        process): what is offered once per start waits for that instead of being skipped by it."""
+        if not self.live() or not self.app.online or self.app.paused:return
+        if self.app.busy and any(self.rename_due()):self.frame.after(300,self.after_sync);return
+        if not self.offer_rename():self.start_checks()
+
+    def rename_due(self):
+        """(renames whose index is still to follow, the rename to offer) for this start."""
+        app=self.app;root=self.root_path
+        if app.is_preview or not root or not app.cloud.session:return [],None
+        from desktop import series_rename
+        try:
+            rest=[] if getattr(app,'rename_followed',False) else series_rename.unfinished(root,app.snapshot)
+            return rest,None if rest or getattr(app,'rename_asked',False) else series_rename.proposal(root)
+        except (OSError,ValueError):return [],None
 
     def offer_rename(self):
         """Once per start, before the files are checked against the index: the project directory rename the
         owner asked for (she confirms it at a moment of her choosing), or the rest of one that could not be
         finished. True when something was started."""
         app=self.app;root=self.root_path
-        if app.is_preview or not root or not app.cloud.session or app.busy:return False
+        if app.busy:return False
         from desktop import series_rename
-        try:
-            rest=[] if getattr(app,'rename_followed',False) else series_rename.unfinished(root,app.snapshot)
-            offer=None if rest or getattr(app,'rename_asked',False) else series_rename.proposal(root)
-        except (OSError,ValueError):return False
+        rest,offer=self.rename_due()
         if rest:
             app.rename_followed=True
             def follow():

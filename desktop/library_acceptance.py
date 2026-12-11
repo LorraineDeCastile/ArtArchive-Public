@@ -564,10 +564,35 @@ class ProjectDirectoryRenamed(unittest.TestCase):
                                  snapshot=self.snapshot),busy=False,snapshot=snapshot or self.snapshot(),run=run,received=lambda snap:setattr(self.app,'snapshot',snap),
                                  go=lambda page:started.append('reopened'),page='p',root=None),**app})
         desk=SimpleNamespace(app=self.app,root_path=self.root,frame=None)
+        desk.rename_due=lambda:module.LibraryDesk.rename_due(desk)
         with patch.object(module.messagebox,'askyesno',side_effect=lambda *a,**k:asked.append(a[1]) or answer),patch.object(module.messagebox,'showinfo',side_effect=lambda *a,**k:asked.append(a[1])):
             began=module.LibraryDesk.offer_rename(desk)
             again=module.LibraryDesk.offer_rename(desk)
         return started,asked,began,again
+
+    def test_a_start_that_is_still_syncing_asks_her_when_it_is_done_instead_of_never(self):
+        import desktop.library_desk as module
+        from unittest.mock import patch
+        later=[];checks=[];asked=[]
+        app=SimpleNamespace(is_preview=False,online=True,paused=False,busy=True,snapshot=self.snapshot(),
+                            cloud=SimpleNamespace(session=self.cloud.session))
+        desk=SimpleNamespace(app=app,root_path=self.root,live=lambda:True,frame=SimpleNamespace(after=lambda ms,call:later.append(call)),
+                             start_checks=lambda:checks.append(1))
+        for name in ('rename_due','offer_rename','after_sync'):
+            setattr(desk,name,(lambda method:lambda:method(desk))(getattr(module.LibraryDesk,name)))
+        with patch.object(module.messagebox,'askyesno',side_effect=lambda *a,**k:asked.append(a[1]) or False):
+            desk.after_sync()                              # the index is being synced, as at every start
+            self.assertEqual((len(later),checks,asked),(1,[],[]),'it waits: nothing is asked over the syncing, and nothing is skipped')
+            later.pop()()
+            self.assertEqual((len(later),checks,asked),(1,[],[]))
+            app.busy=False
+            later.pop()()
+            self.assertEqual((len(later),checks,len(asked)),(0,[1],1),'then she is asked; not now, so the daily check goes on')
+            desk.after_sync()
+            self.assertEqual((len(asked),checks),(1,[1,1]),'asked once per start')
+            app.busy=True;app.rename_asked=False;app.is_preview=True
+            desk.after_sync()
+            self.assertEqual((later,checks),([],[1,1,1]),'nothing to offer: the check does not wait for the syncing')
 
     def test_she_is_asked_once_and_the_rename_runs_when_she_agrees(self):
         started,asked,began,again=self.offered(False)

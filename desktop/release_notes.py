@@ -4,6 +4,9 @@ A few plain lines per version: what can be used now and what manual work went aw
 CHANGELOG.md. Add an entry whenever the version number changes.
 """
 NOTES = (
+    ('0.6.8', '2026-12', (
+        '修正：0.6.7 打开后没有询问是否把「三国志」目录改名为「商业约稿」。现在等启动时的同步结束后再问你一次，确认后由软件完成；只改目录名，里面的文件不变。',
+    )),
     ('0.6.7', '2026-12', (
         '创作记录简化为三张完整作品：角色面板「创作记录」里并排显示 GPT 初始采用稿、Codex 设计修改稿、本人精修最终完稿，由你选择或拖入图片，没有的阶段留空。',
         '选来的图片按统一命名存进角色原有的创作记录文件夹；已在档案库里的完稿直接引用，不另存一份；不覆盖、不删除任何图片。',
