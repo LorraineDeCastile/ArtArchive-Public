@@ -261,6 +261,7 @@ STRUCTURE = (
     ('虚实', '视觉中心最实，次要部分退后；边缘软硬有主次；有没有处处同样清晰或同样模糊'),
     ('节奏', '疏密、繁简、大中小形状的对比；有没有平均用力或被细节堆满'),
 )
+MODES = {'refine': '局部精修', 'redesign': '重新设计', 'explore': '风格探索'}
 KEPT = ('面部（五官、神态、年龄感）', '构图与取景', '姿态与轮廓', '主光方向与整体色调', '配件及其位置', '本次要求修改的那一处')
 
 
@@ -270,8 +271,14 @@ def checklist(args):
     out(f"# 自检表 · {doc['series']}" + (f' · {args.role}' if args.role else ''))
     for note in warnings:
         out(f'> ⚠ {note}')
-    out('\n逐条对照成品填写。「不适用」必须写明依据的是哪条例外。\n')
-    out('| 规范 | 适用条件 | 结论（符合 / 不符合 / 不适用） | 画面中的依据 |')
+    explore = args.mode == 'explore'
+    if args.mode:
+        out(f'\n工作类型：{MODES[args.mode]}。自检由你自己完成并自己改正，不要求用户看表或逐项确认。')
+    if explore:
+        out('\n风格探索：下列规范只作对照，不是上限。「有意偏离」不是错误，写明偏离了什么、想达到什么。\n')
+    else:
+        out('\n逐条对照成品填写。「不适用」必须写明依据的是哪条例外。\n')
+    out(f"| 规范 | 适用条件 | 结论（{'沿用 / 有意偏离' if explore else '符合 / 不符合'} / 不适用） | 画面中的依据 |")
     out('|---|---|---|---|')
     for r in rules:
         cond = '；'.join(x for x in (r['applies_when'] and '适用：' + r['applies_when'], r['not_when'] and '例外：' + r['not_when']) if x)
@@ -284,7 +291,10 @@ def checklist(args):
     out('|---|---|---|---|')
     for name, look in STRUCTURE:
         out(f'| {name} | {look} |  |  |')
-    out('\n## 与已确认版本的对照（只在修改已确认的作品时填，和基准并排看）\n')
+    if args.mode in ('redesign', 'explore'):
+        out(f'\n{MODES[args.mode]}不做逐项对照：只核对她点名保留的内容（通常是角色是谁），其余放开。')
+        return
+    out('\n## 与已确认版本的对照（只在局部精修已确认的作品时填，和基准并排看）\n')
     out('| 项目 | 结论（未变 / 按要求改变 / 意外改变） | 画面中的依据 |')
     out('|---|---|---|')
     for name in KEPT:
@@ -369,7 +379,7 @@ def record(args):
     now = datetime.now(timezone.utc)
     name = f"AA{now.strftime('%Y%m%dT%H%M%SZ')}-{hashlib.sha256(os.urandom(16)).hexdigest()[:6]}"
     session = dict(schema=SESSION_SCHEMA, id=name, series=doc['series'], role=args.role, created_at=now.isoformat(timespec='seconds'),
-                   agent=args.agent, task=(args.task or '')[:400], brief_generated_at=doc['generated_at'],
+                   agent=args.agent, task=(args.task or '')[:400], mode=args.mode, brief_generated_at=doc['generated_at'],
                    result_files=[str(f)[:400] for f in args.result or []], rounds=args.rounds, selfcheck=check,
                    owner_feedback=[dict(text=text[:400], said_by='owner', adopted=None) for text in said])
     pack_folder, pack = pack_here()
@@ -432,6 +442,7 @@ def main():
         sub.add_argument('--role', default='')
         sub.add_argument('--json', action='store_true')
         sub.add_argument('--asset-type', default='', help='资产类型，如 symbol、ui、scene')
+        sub.add_argument('--mode', default='', choices=['', *MODES], help='工作类型：refine 局部精修、redesign 重新设计、explore 风格探索')
     commands.add_parser('packs').add_argument('--series', required=True)
     commands.add_parser('check-analysis').add_argument('pack')
     sub = commands.add_parser('record')
@@ -439,6 +450,7 @@ def main():
     sub.add_argument('--role', required=True)
     sub.add_argument('--agent', default='', help='Codex 或 Claude')
     sub.add_argument('--task', default='')
+    sub.add_argument('--mode', default='', choices=['', *MODES], help='工作类型：refine 局部精修、redesign 重新设计、explore 风格探索')
     sub.add_argument('--rounds', type=int, default=0, help='本次会话中本人提出修改的轮数')
     sub.add_argument('--result', action='append', help='成品文件位置，可重复')
     sub.add_argument('--selfcheck', help='填好的自检表文件')
