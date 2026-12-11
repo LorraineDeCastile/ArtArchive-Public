@@ -577,7 +577,7 @@ class ProjectDirectoryRenamed(unittest.TestCase):
         self.assertEqual(self.offered(True,is_preview=True)[2],False,'the synthetic preview is never offered it')
         started,asked,began,again=self.offered(True)
         self.assertEqual((started,began,again),(['正在把「三国志」改名为「商业约稿」…','reopened'],True,False))
-        self.assertIn('「三国志」已改名为「商业约稿」',asked[1]);self.assertIn('2 个文件',asked[1])
+        self.assertIn('「三国志」已改名为「商业约稿」',asked[1]);self.assertIn('3 个文件',asked[1])
         self.assertTrue((self.root/'04_角色创作档案'/self.new).is_dir())
         # Another computer, or a later start, whose index copy still has the old name: it is finished without asking.
         stale=dict(projects=[dict(id='p2',name='三国志')],assets=[])
@@ -593,7 +593,7 @@ class ProjectDirectoryRenamed(unittest.TestCase):
         self.assertEqual(rename.proposal(root),('三国志','商业约稿'))
         self.assertFalse(self.stages.contract(root,self.old))
         report=rename.run(root,self.cloud,'三国志','商业约稿')
-        self.assertEqual(report,dict(old='三国志',new='商业约稿',exemplars=1,moved=2,left=1,database=True))
+        self.assertEqual(report,dict(old='三国志',new='商业约稿',exemplars=1,moved=3,left=0,database=True))
         # The directory: one name changed, every folder, file name and byte inside as it was.
         self.assertEqual(sorted(p.name for p in (root/'04_角色创作档案').iterdir() if p.is_dir()),['商业约稿','水浒传108将'])
         self.assertEqual(self.inside(root/'04_角色创作档案'/self.new),before)
@@ -619,7 +619,9 @@ class ProjectDirectoryRenamed(unittest.TestCase):
         self.assertEqual(rows['a1']['cloud_path'],head+self.new+'/001蔡文姬（定稿）.png')
         self.assertEqual(rows['a1']['pc_file_id'],'drive:'+sha256(('04_角色创作档案/'+self.new+'/001蔡文姬（定稿）.png').encode()).hexdigest())
         self.assertEqual((rows['a2']['cloud_path'],rows['a2']['pc_file_id']),(head+self.new+'/1.psd/001蔡文姬.psd','gdrive:77'))
-        self.assertIn('/三国志/',rows['a3']['cloud_path']);self.assertIn('/水浒传108将/',rows['a4']['cloud_path']);self.assertIn('04x',rows['a5']['cloud_path'])
+        self.assertEqual(rows['a3']['cloud_path'],head+self.new+'/3.交付物件/已不在.png','a file that is not on the Drive just now moves with its directory all the same')
+        self.assertIn('/水浒传108将/',rows['a4']['cloud_path']);self.assertIn('04x',rows['a5']['cloud_path'])
+        self.assertFalse(any('/04_角色创作档案/三国志/' in a['cloud_path'] for a in self.cloud.rows['assets']),'no 三国志 series is left in the index')
         # Sessions about her are filed to the role where it is now, and the commission is told by its directory.
         from desktop import contribution_auto,history
         catalog=history.Catalog(dict(projects=self.cloud.rows['projects'],characters=[dict(id='c',project_id='p2',name='蔡文姬',code='001',aliases=[])]))
@@ -627,8 +629,8 @@ class ProjectDirectoryRenamed(unittest.TestCase):
         self.assertIn(('商业约稿','貂蝉',('貂蟬',)),catalog.roles.values(),'the built-in names stay with the directory that holds them')
         self.assertTrue(self.stages.contract(root,self.new))
         # Done once: nothing is left to do, and doing the index again changes nothing.
-        self.assertEqual(rename.unfinished(root,dict(projects=self.cloud.rows['projects'],assets=[rows['a1'],rows['a2'],rows['a4']])),[])
-        self.assertEqual(rename.database(self.cloud,root,'三国志','商业约稿'),(0,1))
+        self.assertEqual(rename.unfinished(root,self.snapshot()),[])
+        self.assertEqual(rename.database(self.cloud,root,'三国志','商业约稿'),(0,0))
         # A new private series under the old name later is itself, not the commission.
         (root/'04_角色创作档案'/'三国志'/'002貂蝉').mkdir(parents=True)
         self.assertEqual((drive.renames(root,fresh=True),drive.current(root,'三国志/002貂蝉')),({},'三国志/002貂蝉'))
@@ -651,10 +653,13 @@ class ProjectDirectoryRenamed(unittest.TestCase):
         self.assertEqual([d['role'] for d in self.c.links(root,'owner')],[self.new])
         self.assertEqual(rename.unfinished(root,old),[('三国志','商业约稿')])
         self.cloud.fail=False
+        # Another computer indexed one file under its new path in the meantime: that row stands, the old one stays.
+        taken='drive:'+sha256(('04_角色创作档案/'+self.new+'/001蔡文姬（定稿）.png').encode()).hexdigest()
+        self.cloud.rows['assets'].append(dict(id='a9',owner='o',cloud_path='/ArtArchiveData/ArtArchive/04_角色创作档案/'+self.new+'/001蔡文姬（定稿）.png',pc_file_id=taken,bytes=1))
         self.assertEqual(rename.database(self.cloud,root,'三国志','商业约稿'),(2,1))
         self.assertEqual([p['name'] for p in self.cloud.rows['projects']],['水浒传108将','商业约稿'])
         # A computer that remembers a commission source under the old name files it where the role is now.
-        self.assertEqual(self.offered(True)[:3],([],[],False),'nothing is left to ask or to follow')
+        self.assertEqual(self.offered(True)[:2],(['正在把索引指向新的目录名…'],[]),'the one row left is tried once a start; she is never asked')
         from desktop import commission
         from unittest.mock import patch
         store=SimpleNamespace(get=lambda key,default=None:dict(role=['三国志','001','蔡文姬'],files={}))

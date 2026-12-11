@@ -207,7 +207,7 @@ class LibraryDesk(ArtistDesk):
         def done(result):
             report,snap=result
             app.received(snap)
-            index=(f'数据库索引已指向新名称（{report["moved"]} 个文件'+(f'，另有 {report["left"]} 个对不上、保持原样' if report['left'] else '')+'）。'
+            index=(f'数据库索引已指向新名称（{report["moved"]} 个文件'+(f'，另有 {report["left"]} 个已有新索引、旧的一条保持原样' if report['left'] else '')+'）。'
                    if report['database'] is True else '数据库索引这次没有改完，下次打开软件时自动继续。')
             messagebox.showinfo('项目目录改名',f'「{old}」已改名为「{new}」。\n目录里的文件夹和文件没有任何改动。\n{index}\n其他电脑更新到这个版本后自动跟上，不需要操作。',parent=app.root)
             app.go(app.page)

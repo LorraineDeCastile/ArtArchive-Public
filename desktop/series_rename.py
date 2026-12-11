@@ -44,30 +44,22 @@ def exemplars(root):
     return changed
 
 
-def _there(root, relative, size):
-    try:
-        path = drive.resolve(root, relative.split('/'), reading=True)
-        return path.is_file() and path.stat().st_size == size
-    except (OSError, ValueError):
-        return False
-
-
 def unfinished(root, snapshot):
-    """[(old, new)] of renamed project directories that the database index still knows by the old name: the
-    project, or a file that is there under the new name. A row whose file is not there stays as it is."""
+    """[(old, new)] of renamed project directories that the database index still knows by the old name."""
     found = []
     for old, new in drive.renames(root).items():
         prefix = '/' + drive.ROOT + '/' + drive.ROLES + '/' + old + '/'
         if any(p.get('name') == old for p in snapshot.get('projects', [])) or any(
-                _there(root, drive.ROLES + '/' + new + '/' + a['cloud_path'][len(prefix):], a.get('bytes'))
-                for a in snapshot.get('assets', []) if str(a.get('cloud_path', '')).startswith(prefix)):
+                str(a.get('cloud_path', '')).startswith(prefix) for a in snapshot.get('assets', [])):
             found.append((old, new))
     return found
 
 
 def database(cloud, root, old, new):
-    """Point the database index at the new name: the project, and each indexed file whose file is now there
-    with the same size. A row that cannot be matched is left exactly as it was. Returns (moved, left)."""
+    """Point the database index at the new name: the project, and every indexed file of the directory. The new
+    name takes the place of the old one entirely (the owner, 2026-12-11:「商业约稿」完全取代原来的「三国志」目录), so
+    a row moves whether or not its file is on the Drive just now: its path below the directory is unchanged.
+    Only a row whose new path was indexed in the meantime stays as it was. Returns (moved, left)."""
     from desktop.cloud import SUPABASE
     from desktop.psd_import.index import Index
     idx = Index(cloud, SUPABASE)
@@ -91,16 +83,13 @@ def database(cloud, root, old, new):
                 if not row['cloud_path'].startswith(prefix):          # the pattern's _ matches any character
                     continue
                 relative = drive.ROLES + '/' + new + '/' + row['cloud_path'][len(prefix):]
-                same = _there(root, relative, row['bytes'])
                 fields = dict(cloud_path=head + relative)
                 if str(row['pc_file_id']) == 'drive:' + sha256(row['cloud_path'][len(head):].encode()).hexdigest():
                     fields['pc_file_id'] = 'drive:' + sha256(relative.encode()).hexdigest()
                 try:
-                    if not same:
-                        raise RuntimeError
                     idx.change('assets', row, fields)
                     moved += 1
-                except RuntimeError:                                  # also: the new path was indexed meanwhile
+                except RuntimeError:                                  # the new path was indexed meanwhile
                     left += 1
             if len(rows) < 200:
                 return moved, left
