@@ -530,6 +530,74 @@ class WholeConversation(Sessions,unittest.TestCase):
         collect.refresh(self.root,'owner',WATER)
         self.assertEqual(material.saved(self.root,WATER)['counts'],dict(confirmed=1,knowledge=1,unverified=1,rejected=1))
 
+    def test_what_is_said_after_the_import_reaches_the_style_library_by_itself(self):
+        """Her main session goes on after she imported it: the import is done once, the reading goes on."""
+        from desktop.style import collect,material
+        path=Path(self.row['paths'][0])
+        path.write_text(path.read_text(encoding='utf-8')+json.dumps(AI(self.OPEN,'2026-10-01T08:12:00Z'),ensure_ascii=False)+'\n',encoding='utf-8')
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        files=lambda:sorted(p.name for p in (self.root/'02_Codex原始记录').rglob('*.json'))
+        first=contributions.imported(self.root,'owner')[SID]
+        open_id=first['dialogue'][-1]['id']
+        self.assertEqual((first['dialogue'][-1]['state'],first['dialogue'][-1]['reply']),('unverified',''),'she has not answered it yet')
+        self.assertEqual(auto.run(self.root,'owner',[self.row],self.catalog,self.store,now=1000),[])
+        count=len(files())
+        # She goes on in the same session: answers the open proposal, sets a rule for the series, turns a new idea down.
+        more=[message('可以，就按这个方向',stamp='2026-10-02T08:00:00Z'),
+              message('以后所有角色的盔甲都要保留磨损的质感，不要做新',stamp='2026-10-02T08:01:00Z'),
+              AI('建议把所有角色的皮肤磨平，统一提高饱和度，再加上边缘光和发光特效，这样画面更干净，质感更统一。','2026-10-02T08:02:00Z'),
+              message('不要，这不是我想要的，太AI了',stamp='2026-10-02T08:03:00Z'),
+              AI(self.KNOWLEDGE.replace('电影感写实','厚涂'),'2026-10-02T08:04:00Z')]
+        path.write_text(path.read_text(encoding='utf-8')+'\n'.join(json.dumps(e,ensure_ascii=False) for e in more)+'\n',encoding='utf-8')
+        auto.run(self.root,'owner',[self.row],self.catalog,self.store,now=2000)
+        self.assertEqual(len(files()),count,'held on this computer first: the Drive is not written at every check')
+        auto.run(self.root,'owner',[self.row],self.catalog,self.store,now=2000+auto.HOLD)
+        self.assertEqual(len(files()),count+1,'one small record for what was added')
+        grown=contributions.imported(self.root,'owner')[SID]
+        self.assertEqual([s['text'] for s in grown['statements']][-1],'以后所有角色的盔甲都要保留磨损的质感，不要做新')
+        states={d['id']:(d['state'],d['reply']) for d in grown['dialogue']}
+        self.assertEqual(states[open_id],('confirmed','可以，就按这个方向'),'her answer arrived later and is kept with what it answers')
+        self.assertEqual([d['state'] for d in grown['dialogue']][len(first['dialogue']):],['rejected','knowledge'])
+        self.assertEqual(len(grown['dialogue']),len(first['dialogue'])+2,'nothing is kept twice')
+        self.assertGreater(grown['offset'],first['offset'])
+        # Nothing new: nothing more is written, however often the check runs.
+        auto.run(self.root,'owner',[self.row],self.catalog,self.store,now=9000+auto.HOLD)
+        self.assertEqual(len(files()),count+1)
+        doc,_=collect.refresh(self.root,'owner',WATER)
+        self.assertIn('盔甲都要保留磨损的质感',json.dumps(doc,ensure_ascii=False))
+        self.assertEqual(material.saved(self.root,WATER)['counts']['rejected'],2)
+        # Importing it again reads it whole once more: the same content, kept once.
+        auto.adopt(self.root,'owner',self.row,self.catalog,self.store)
+        again=contributions.imported(self.root,'owner')[SID]
+        self.assertEqual(([s['id'] for s in again['statements']],sorted(d['id'] for d in again['dialogue'])),
+                         ([s['id'] for s in grown['statements']],sorted(d['id'] for d in grown['dialogue'])))
+        self.assertEqual({d['id']:d['state'] for d in again['dialogue']},{d['id']:d['state'] for d in grown['dialogue']})
+
+    def test_a_real_session_can_be_rehearsed_without_touching_the_archive(self):
+        """The release computer counts what an import of one of its own sessions would find. Nothing is filed."""
+        from unittest import mock
+        from maintenance import release_check
+        home=Path(self.tmp.name)/'home';(home/'.codex/sessions').mkdir(parents=True)
+        path=Path(self.row['paths'][0]);kept=home/'.codex/sessions'/path.name
+        kept.write_bytes(path.read_bytes())
+        (home/'.codex/session_index.jsonl').write_text(json.dumps(dict(id=SID,thread_name='分析图片美术优缺点',updated_at='2026-10-01T09:00:00Z'),ensure_ascii=False)+'\n',encoding='utf-8')
+        scratch=Path(self.tmp.name)/'scratch';scratch.mkdir()
+        before=sorted(str(p) for p in self.root.rglob('*'))
+        with mock.patch.object(Path,'home',return_value=home):
+            found=release_check.rehearsal(self.root,'分析圖片美術優缺點',['武松','孙二娘'],scratch)
+            other=release_check.rehearsal(self.root,'没有这个标题的会话',[],scratch)
+        self.assertEqual(sorted(str(p) for p in self.root.rglob('*')),before,'the archive is only read')
+        self.assertEqual((other['matched'],other.get('roles_filed')),(0,None))
+        self.assertEqual((found['matched'],found['certain'],found['roles_filed'],found['requests_per_filed_role']),(1,True,1,[5]))
+        self.assertEqual(found['expected'],{'武松':'filed','孙二娘':'not found'})
+        self.assertEqual(found['ai_art_replies'],dict(knowledge=1,confirmed=1,rejected=1,unverified=1))
+        self.assertEqual(found['creation_record']['kept_by_kind'],{'本人设计判断':1,'本人采用决策':1,'本人设计指导':3})
+        self.assertTrue(found['same_result_when_read_again'])
+        twice=found['import_twice']
+        self.assertEqual((twice['files_after_first'],twice['files_after_second'],twice['same_report'],twice['links']),(2,2,True,1))
+        text=json.dumps(found,ensure_ascii=False)
+        for word in ('分析图片','披风','眉弓','金色粒子',SID):self.assertNotIn(word,text)      # counts only
+
 class AskedElsewhere(Sessions,unittest.TestCase):
     """She types the ID or title wherever she is; the computer holding the original imports it in the background."""
     def setUp(self):
@@ -586,7 +654,7 @@ class AskedElsewhere(Sessions,unittest.TestCase):
         # The release check counts what real imports left, so the result on her archive is seen without her help.
         from maintenance import release_check
         self.assertEqual(release_check.imports(self.root/'02_Codex原始记录'/'ArtArchive会话索引'),dict(
-            imported_sessions=[dict(form=2,own_words_about_series=1,ai_replies=dict(confirmed=1),ai_replies_left_out=0,roles_linked=1)],
+            imported_sessions=[dict(form=2,readings=1,own_words_about_series=1,ai_replies=dict(confirmed=1),ai_replies_left_out=0,roles_linked=1)],
             import_requests=dict(asked=1,absent=2,done=1)))
 
     def test_a_request_waits_for_the_drive_and_close_titles_are_offered_not_taken(self):

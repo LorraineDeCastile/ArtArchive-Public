@@ -12,7 +12,7 @@ import httpx
 
 SITE = os.getenv('ARTARCHIVE_DESKTOP_API', 'https://artarchive.example.invalid').rstrip('/')
 SUPABASE = os.getenv('ARTARCHIVE_DESKTOP_SUPABASE', 'https://supabase.example.invalid').rstrip('/')
-VERSION = '0.6.6'
+VERSION = '0.6.7'
 COLUMNS = {
     'projects': 'id,name,created_at',
     'characters': 'id,project_id,name,code,aliases,created_at',

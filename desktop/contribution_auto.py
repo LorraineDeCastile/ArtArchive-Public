@@ -21,6 +21,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import re
+import time
 from desktop import contributions, contribution_sources as sources, curation, drive, hanzi, history, library
 from desktop.local import linked
 from desktop.style import feedback, model
@@ -72,7 +73,8 @@ def about_series(text):
                 and (curation.VISUAL.search(text) or any(feedback.classify(clause) for clause in feedback.clauses(text))))
 
 
-IMPORT = 2                      # 2: the AI's art talk is read for the style library as well
+IMPORT = 3                      # 2: the AI's art talk is read for the style library as well; 3: and read on afterwards
+HOLD = 1800                     # seconds: what an imported session adds is written to the Drive at most this often
 DIALOGUE_BYTES = 3 * 1024**2    # of the AI's replies kept from one session; what is beyond is counted, not kept
 STATES = ('confirmed', 'knowledge', 'unverified', 'rejected')
 APPROVE = re.compile(r'^(?:好的?|对的?|可以|行|嗯+|是的|没错|不错|很好|很棒|太好了|完美|同意|认可|满意|喜欢|ok|OK)(?![不没])'
@@ -128,7 +130,9 @@ def read(path, sid, catalog, cached=None, stop=lambda: False, general=None, dial
     parts = dict(kept.get('parts', {}))              # requests made while each role was in hand
     loose = list(kept.get('loose', []))
     current = kept.get('current')
-    offset = kept.get('offset', 0)
+    offset = began = kept.get('offset', 0)
+    if dialogue is not None and kept.get('open'):
+        dialogue.append(dict(kept['open'], open=True))      # her answer to it may be the first thing read now
     people = sorted({(project, name) for project, name, _ in catalog.roles.values() if name})
     with path.open('rb') as source:
         try:
@@ -220,6 +224,10 @@ def read(path, sid, catalog, cached=None, stop=lambda: False, general=None, dial
             if seen and current:
                 shown[current] = True           # the newest picture of a role's part stands for it when she is asked
                 picture[current] = seen
+    unanswered = [note for note in dialogue or () if note.get('open')]
+    last = dict(unanswered[-1], text=unanswered[-1]['text'][:contributions.DIALOGUE_TEXT], reply='', state='') if unanswered else None
+    if last:
+        del last['open']
     for note in dialogue or ():
         note.pop('open', None)
         # No verdict of hers: a proposal stays an unverified suggestion; analysis, knowledge and method are
@@ -227,7 +235,7 @@ def read(path, sid, catalog, cached=None, stop=lambda: False, general=None, dial
         note['state'] = note['state'] or ('unverified' if PROPOSAL.search(note['text']) else 'knowledge')
     return dict(format=FORMAT, offset=offset, tail=_tail(path, offset), size=before.st_size, stamp=before.st_mtime_ns,
                 names=names, shown=shown, first=first, picture=picture, noise=noise, current=current, parts=parts,
-                loose=loose)
+                loose=loose, began=began, open=last)
 
 
 def decide(state, allowed, whole=False):
@@ -245,9 +253,25 @@ def decide(state, allowed, whole=False):
     return link, ask
 
 
-def run(root, owner, rows, catalog, store, stop=lambda: False, budget=BUDGET):
+def trimmed(talk):
+    """(the AI's replies kept from one reading, how many were left out): each cut to length, the whole to size."""
+    kept, size = [], 0
+    for note in talk:                                # newest replies are not preferred: the session is kept in order
+        note['text'] = note['text'][:contributions.DIALOGUE_TEXT]
+        size += len(note['text'].encode('utf-8'))
+        if size > DIALOGUE_BYTES:
+            break
+        kept.append(note)
+    return kept, len(talk) - len(kept)
+
+
+def run(root, owner, rows, catalog, store, stop=lambda: False, budget=BUDGET, now=None):
     """Read what is new in this computer's sessions and link each to the roles made in it. Sessions already
-    linked are read on, so a role that turns up later is added. Returns the new links' (session, role)."""
+    linked are read on, so a role that turns up later is added. A session she imported is read on for the style
+    library too: what she and the AI say in it afterwards reaches the library by itself, written to the Drive
+    at most every HOLD seconds. Returns the new links' (session, role)."""
+    now = time.time() if now is None else now
+    taken = None                                     # the imported records on the Drive, read when first needed
     allowed = targets(root, catalog)
     if not allowed:
         return []
@@ -279,7 +303,29 @@ def run(root, owner, rows, catalog, store, stop=lambda: False, budget=BUDGET):
                 if budget <= 0:
                     continue                          # what was read before still counts below
                 budget -= max(0, stat.st_size - (state.get('offset', 0) if state.get('format') == FORMAT else 0))
-                state = states[sid] = read(path, sid, catalog, state, stop)
+                follows = whole.get(sid) == IMPORT
+                said, talk, before = [], [], state
+                state = states[sid] = read(path, sid, catalog, state, stop, *((said, talk) if follows else ()))
+                if follows:
+                    asked = (before.get('open') or {}).get('id')
+                    talk = [note for note in talk if note['reply'] or note['id'] != asked]     # still unanswered: nothing new
+                    held = before.get('held') if state['began'] else None                      # read from the start: a whole reading
+                    if said or talk or held:
+                        held = held or dict(since=state['began'], said=[], talk=[], at=now)
+                        held['said'] += [item for item in said if item['id'] not in {i['id'] for i in held['said']}]
+                        held['talk'] = [note for note in held['talk'] if note['id'] not in {n['id'] for n in talk}] + talk
+                        for note in held['talk']:
+                            note['text'] = note['text'][:contributions.DIALOGUE_TEXT]
+                        state['held'] = held
+            held = state.get('held')
+            if held and now - held['at'] >= HOLD:
+                taken = contributions.imported(root, owner) if taken is None else taken
+                series = taken.get(sid, {}).get('series')
+                if series:                               # without a record of the import there is nothing to add to
+                    kept, left = trimmed(held['talk'])
+                    contributions.keep_general(root, owner, sid, series, row.get('title', ''), held['said'], state['offset'],
+                                               kept, left, since=held['since'])
+                del state['held']
         except InterruptedError:
             break
         except (OSError, ValueError):
@@ -337,26 +383,29 @@ def find(rows, words):
     return match(rows, words)[0]
 
 
-def adopt(root, owner, row, catalog, store, stop=lambda: False):
-    """Take in one session the owner named herself. It is read whole, on the computer that holds the original:
-    every role of her character series that she made in it is linked as her own choice, and what she said about
-    the series as a whole is kept for the style library. Roles need not be chosen; only one with several
-    folders, or of another series, waits for her. Returns what was found, for her to read."""
+def survey(root, row, catalog, stop=lambda: False):
+    """Read one session whole, on the computer that holds its original, and say what an import would file: the
+    roles to link and those she has to place, her words about the series, the AI's art replies. Writes nothing."""
     sid = row['id']
     local = [p for p in row.get('paths', []) if root not in Path(p).parents]
     if not local:
         raise ValueError('这个会话的原件不在这台电脑上。')
     said, talk = [], []
     state = read(Path(local[0]), sid, catalog, None, stop, general=said, dialogue=talk)
-    kept, size = [], 0
-    for note in talk:                                # newest replies are not preferred: the session is kept in order
-        note['text'] = note['text'][:contributions.DIALOGUE_TEXT]
-        size += len(note['text'].encode('utf-8'))
-        if size > DIALOGUE_BYTES:
-            break
-        kept.append(note)
+    kept, left_out = trimmed(talk)
     allowed, choices = targets(root, catalog), folders(root, catalog)
     link, ask = decide(state, allowed, whole=True)
+    return dict(state=state, said=said, talk=kept, left_out=left_out, link=link, ask=ask, allowed=allowed, choices=choices)
+
+
+def adopt(root, owner, row, catalog, store, stop=lambda: False):
+    """Take in one session the owner named herself. It is read whole, on the computer that holds the original:
+    every role of her character series that she made in it is linked as her own choice, and what she said about
+    the series as a whole is kept for the style library. Roles need not be chosen; only one with several
+    folders, or of another series, waits for her. Returns what was found, for her to read."""
+    sid = row['id']
+    seen = survey(root, row, catalog, stop)
+    state, said, kept, left_out, link, ask, allowed, choices = (seen[name] for name in ('state', 'said', 'talk', 'left_out', 'link', 'ask', 'allowed', 'choices'))
     pairs = {(doc['session'], doc['role']) for doc in contributions.links(root, owner) if not doc.get('auto')}
     for role in link:
         if (sid, role) not in pairs:                 # her own choice: it also overrides a link she once took back
@@ -367,7 +416,7 @@ def adopt(root, owner, row, catalog, store, stop=lambda: False):
         names = model.all_series(root)
         series = next((model.home(root, name) for words in drive.CHARACTER_SERIES for name in names if any(w in name for w in words)), '')
     if series:
-        contributions.keep_general(root, owner, sid, series, row.get('title', ''), said, state['offset'], kept, len(talk) - len(kept))
+        contributions.keep_general(root, owner, sid, series, row.get('title', ''), said, state['offset'], kept, left_out)
     memory = store.get(key(owner), {})
     memory.setdefault('states', {})[sid] = state
     memory['whole'] = {**wholes(memory), sid: IMPORT}
@@ -380,7 +429,7 @@ def adopt(root, owner, row, catalog, store, stop=lambda: False):
     return dict(session=sid, title=row.get('title', ''), series=series, roles=[(role, count(role)) for role in link],
                 general=len(taken), waits=waits, loose=sum(item['text'] not in taken for item in state['loose']),
                 dialogue={name: sum(note['state'] == name for note in kept) for name in STATES} if series else {},
-                left_out=len(talk) - len(kept),
+                left_out=left_out,
                 elsewhere=sorted(label for label in ask if not choices.get(tuple(label.split('/', 1)))))
 
 

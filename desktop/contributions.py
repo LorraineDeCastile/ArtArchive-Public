@@ -60,16 +60,19 @@ def dismiss(root,owner,sid,role):
     immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),sha256(data).hexdigest()+'.json'],data)
     return doc
 
-def keep_general(root,owner,sid,series,title,statements,offset,dialogue=(),left_out=0):
+def keep_general(root,owner,sid,series,title,statements,offset,dialogue=(),left_out=0,since=0):
     """A session the owner imported by its ID, as the style library reads it: her own words about the series as
     a whole, and what the AI said about the art with her answer to it (dialogue). The creation record never
     reads this; it is learning material. Kept on the Drive, in a folder of its own beside the session links,
-    so every computer reads it though only one holds the original."""
+    so every computer reads it though only one holds the original.
+    since: this record holds only what was said after that place in the session; it adds to the whole reading
+    that ended there (see merged)."""
     if sources.identifiers(sid)!=[sid.lower()]:raise ValueError('会话 ID 无效')
     doc=dict(schema=IMPORTED,owner=owner_key(owner),session=sid.lower(),series=series,title=title[:200],offset=offset,form=2,
              statements=[dict(id=s['id'],text=s['text'][:2000],time=s.get('time','')[:40]) for s in statements[:4000]],
              dialogue=[dict(id=d['id'],time=d.get('time','')[:40],role=d.get('role','')[:200],text=d['text'][:DIALOGUE_TEXT],
                             state=d['state'],reply=d.get('reply','')[:400]) for d in dialogue],left_out=left_out)
+    if since:doc['since']=since
     data=packed(doc)
     immutable(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),'imported',sha256(data).hexdigest()+'.json'],data)
     return doc
@@ -79,20 +82,48 @@ def imported_names(root,owner):
     folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner),'imported'],reading=True)
     return sorted(p.name for p in folder.glob('*.json')) if folder.is_dir() and not sources.linked(folder) else []
 
+def merged(docs):
+    """One session's imported record out of everything written for it: the whole reading that read furthest (of
+    the newest form), then what later readings added after it, in order. An answer of hers that arrived later
+    replaces what was kept of the same reply of the AI before. None without a whole reading."""
+    rank=lambda d:(d.get('form',1),d.get('offset',0))
+    whole=[d for d in docs if not d.get('since')]
+    if not whole:return None
+    base=max(whole,key=rank)
+    doc=dict(base,statements=list(base['statements']),dialogue=list(base.get('dialogue') or []))
+    later=sorted((d for d in docs if d.get('since') and d.get('form',1)==base.get('form',1) and d['since']>=base.get('offset',0)),
+                 key=lambda d:(d['since'],d.get('offset',0)))
+    for part in later:
+        said={s.get('id') for s in doc['statements'] if isinstance(s,dict)}|{s.get('text') for s in doc['statements'] if isinstance(s,dict)}
+        doc['statements']+=[s for s in part['statements'] if isinstance(s,dict) and s.get('id') not in said and s.get('text') not in said]
+        place={d.get('id'):n for n,d in enumerate(doc['dialogue']) if isinstance(d,dict)}
+        for note in part.get('dialogue') or []:
+            if not isinstance(note,dict):continue
+            if note.get('id') in place:doc['dialogue'][place[note['id']]]=note
+            else:place[note.get('id')]=len(doc['dialogue']);doc['dialogue'].append(note)
+        doc['offset']=max(doc.get('offset',0),part.get('offset',0))
+        doc['left_out']=(doc.get('left_out') or 0)+(part.get('left_out') or 0)
+    return doc
+
+_IMPORTED={}     # imported records are written once and named by their content: each is read from the Drive once
+
 def imported(root,owner):
-    """{session: its imported record}. Of several records for one session the newest form counts, then the one
-    that read furthest. Version 0.6.4 kept them among the session links, without the dialogue."""
+    """{session: its imported record}, each put together from all its readings (see merged). Version 0.6.4 kept
+    them among the session links, without the dialogue."""
     base=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True);found={}
     for folder in (base,base/'imported'):
         if not folder.is_dir() or sources.linked(folder):continue
         for path in folder.glob('*.json'):
-            if sources.linked(path) or path.stat().st_size>8*1024**2:continue
-            doc=read_json(path)
+            key=(str(folder),path.name)
+            if key in _IMPORTED:doc=_IMPORTED[key]
+            else:
+                if sources.linked(path) or path.stat().st_size>8*1024**2:continue
+                doc=read_json(path)
+                if folder!=base:_IMPORTED[key]=doc      # the link notes beside the oldest records are many and small
             if doc.get('schema')!=IMPORTED or doc.get('owner')!=owner_key(owner) or sources.identifiers(str(doc.get('session','')))!=[doc['session']]:continue
             if not isinstance(doc.get('statements'),list):continue
-            rank=lambda d:(d.get('form',1),d.get('offset',0))
-            if doc['session'] not in found or rank(doc)>rank(found[doc['session']]):found[doc['session']]=doc
-    return found
+            found.setdefault(doc['session'],[]).append(doc)
+    return {sid:doc for sid,doc in ((sid,merged(docs)) for sid,docs in found.items()) if doc}
 
 def _index(root,owner):
     folder=drive.resolve(root,[drive.CODEX,'ArtArchive会话索引',owner_key(owner)],reading=True)

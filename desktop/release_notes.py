@@ -4,6 +4,11 @@ A few plain lines per version: what can be used now and what manual work went aw
 CHANGELOG.md. Add an entry whenever the version number changes.
 """
 NOTES = (
+    ('0.6.7', '2026-12', (
+        '导入过的会话继续使用时，新增的对话会在后台自动进入创作记录和风格库，不用再导入一次。',
+        '你后来才回答的 AI 方案，会按你的回答重新归类（认可或否定）。',
+        '同一个会话重复导入不会产生重复内容。',
+    )),
     ('0.6.6', '2026-12', (
         '在任何一台电脑都能导入历史创作会话：「资料库 ▾ → 导入历史创作会话…」输入会话 ID 或标题即可。',
         '原件不在这台电脑上时，要求自动交给存有原件的电脑；它开着 ArtArchive 时在后台导入、整理并同步，那边不用点任何东西。',
